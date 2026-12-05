@@ -128,7 +128,8 @@ to be useful first rather than final:
     "percent": 82,
     "state": "charging" | "discharging" | "full" | "not_charging" | "unknown",
     "minutes_remaining": 205
-  }
+  },
+  "usage": { "watts": 5.2, "scope": "system" | "battery" | "adapter" }
 },
 "fanspeed": { "unit": "rpm", "fans": [{ "name": "fan1", "rpm": 1000 }] }
 ```
@@ -139,6 +140,15 @@ Open questions:
   both), or is a single enum enough?
 - Is `minutes_remaining` the right unit/name, and should charge time be
   reported while charging?
+- Is a scalar `usage.watts` plus `scope` the right model, or should the document
+  separate `system`, `battery`, and `adapter` readings into distinct fields?
+  The best available source differs by platform, so a consumer looking for
+  "power draw" silently gets different things on each machine.
+- Should wattage be a smoothed/averaged value? SMC and sysfs readings are
+  instantaneous and jump around under load, which makes threshold schemas
+  flaky.
+- Should electric cost/energy (kWh over time) ever be part of a capabilities
+  document, or is that monitoring rather than capability?
 - Should fan entries identify a hardware location (`left`, `cpu`, `gpu`)
   instead of positional names? Linux has `fan*_label`, macOS usually has
   `F{i}ID`, but neither is guaranteed and they do not agree on vocabulary.

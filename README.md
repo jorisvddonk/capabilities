@@ -32,7 +32,7 @@ default:
 
 | Feature | Adds | Extra dependencies |
 |---|---|---|
-| `power` | `power` field (AC/battery source, charge, time remaining) | none |
+| `power` | `power` field (source, battery, wattage) | `smc` + `four-char-code` on macOS only |
 | `fanspeed` | `fanspeed` field (fan RPM) | `smc` + `four-char-code` on macOS only |
 
 ```bash
@@ -90,6 +90,10 @@ Example shape (values vary by machine):
       "percent": 82,
       "state": "discharging",
       "minutes_remaining": 205
+    },
+    "usage": {
+      "watts": 12.7,
+      "scope": "battery"
     }
   },
   "fanspeed": {
@@ -129,24 +133,34 @@ that were actually detected.
 `power` and `fanspeed` are described under [build features](#build-features).
 `power.source` is one of `ac`, `battery`, or `unknown`; `battery.state` is one of
 `charging`, `discharging`, `full`, `not_charging`, or `unknown`, and
-`minutes_remaining` is only reported while discharging. `fanspeed.unit` is
-always `rpm` for now, and `fans[].rpm` is a rounded integer.
+`minutes_remaining` is only reported while discharging. `power.usage` is an
+instantaneous draw in watts, rounded to 0.1, with a `scope` saying what it
+measures: `system` (whole-machine draw), `battery` (power through the battery),
+or `adapter` (DC input). `fanspeed.unit` is always `rpm` for now, and
+`fans[].rpm` is a rounded integer.
 
 Detection sources:
 
 | Field | macOS | Linux | Windows |
 |---|---|---|---|
-| `power` | `pmset -g batt` | `/sys/class/power_supply` | `GetSystemPowerStatus` |
+| `power.source`, `battery` | `pmset -g batt` | `/sys/class/power_supply` | `GetSystemPowerStatus` |
+| `power.usage` | SMC `PSTR` (system), else `PDTR` (adapter) | battery `power_now` while discharging, else mains `power_now` | WMI `BatteryStatus` discharge/charge rate |
 | `fanspeed` | SMC keys `F0Ac`, `F1Ac`, ... via `fans_len()` | `/sys/class/hwmon/fan*_input` (+ `_label`) | `Win32_Fan.DesiredSpeed` via PowerShell |
 
 Notes:
 
+- `usage` is best-effort and may be missing: the SMC keys are not present on
+  every Mac, Linux exposes `power_now` only on some drivers, and Windows has no
+  OS API for instantaneous system wattage at all (only battery rate, via WMI).
+- Scope differs between platforms, so comparisons across machines should check
+  `scope` rather than assuming every `watts` value means the same thing.
 - On macOS the fan count comes from `FNum` (`SMC::fans_len()`), and each speed
   is read from `F{i}Ac`. The `smc` crate's higher-level `SMC::fans()` needs the
   `F{i}ID` key, which is absent on some Apple Silicon machines, so fan names are
   positional (`fan1`, `fan2`, ...).
-- Windows fan detection needs `powershell.exe` and the `Win32_Fan` WMI class.
-  Many machines do not populate it, in which case `fanspeed` is omitted.
+- Windows fan and battery wattage detection need `powershell.exe`; fan data
+  comes from the `Win32_Fan` WMI class, which many machines do not populate. In
+  either case the field (or `usage`) is simply omitted.
 
 ## Verify
 
@@ -220,7 +234,7 @@ meta-validated before compilation.
 | `windows` | key always present but `undefined` (dropped by JSON) | omitted |
 | `memory` | bytes/1024/1024 as JSON numbers, `unit: "MB"` | integer MiB, `unit: "MB"` |
 | `loadavg` | `Deno.loadavg()` (fails on Windows) | Linux/macOS; omitted on Windows |
-| `power` | absent | `{source, battery?}` behind the `power` feature |
+| `power` | absent | `{source, battery?, usage?}` behind the `power` feature |
 | `fanspeed` | absent | `{unit, fans[]}` behind the `fanspeed` feature |
 | bad version components | `null` via `NaN` | `null` via `Option` |
 | key order | insertion order | deterministic (struct + `BTreeMap`) |
@@ -250,7 +264,7 @@ src/
     os.rs                hostname, OS release, Linux /etc/os-release
     memory.rs            Linux /proc/meminfo, macOS vm_stat, Win32
     load.rs              Linux /proc/loadavg, macOS sysctl
-    power.rs             `power` feature: pmset, sysfs, Win32
+    power.rs             `power` feature: pmset + SMC, sysfs, Win32 + WMI
     fanspeed.rs          `fanspeed` feature: hwmon, SMC, WMI
   verify.rs              JSON Schema validation
   bin/

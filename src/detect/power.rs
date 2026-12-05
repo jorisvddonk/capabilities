@@ -1,6 +1,6 @@
 #[cfg(any(target_os = "macos", test))]
 use crate::model::BatteryInfo;
-use crate::model::PowerInfo;
+use crate::model::{PowerInfo, PowerUsage};
 
 #[cfg(target_os = "macos")]
 use crate::detect::command_output;
@@ -30,7 +30,34 @@ pub fn detect() -> Option<PowerInfo> {
 
 #[cfg(target_os = "macos")]
 fn macos_power() -> Option<PowerInfo> {
-    parse_pmset(&command_output("pmset", &["-g", "batt"])?)
+    let mut info = parse_pmset(&command_output("pmset", &["-g", "batt"])?)?;
+    info.usage = macos_usage();
+    Some(info)
+}
+
+/// Reads live power draw from the SMC. `PSTR` is total system power and is
+/// preferred; `PDTR` is DC-in (adapter) power and is the fallback.
+#[cfg(target_os = "macos")]
+fn macos_usage() -> Option<PowerUsage> {
+    use four_char_code::FourCharCode;
+
+    let smc = smc::SMC::new().ok()?;
+    let read = |key: &str| -> Option<f64> { smc.read_key::<f64>(FourCharCode::from(key)).ok() };
+
+    read("PSTR")
+        .and_then(|watts| usage_from_watts(watts, "system"))
+        .or_else(|| read("PDTR").and_then(|watts| usage_from_watts(watts, "adapter")))
+}
+
+/// Builds a `usage` entry, rounding to 0.1 W and rejecting nonsense values.
+fn usage_from_watts(watts: f64, scope: &str) -> Option<PowerUsage> {
+    if !watts.is_finite() || watts <= 0.0 || watts > 100_000.0 {
+        return None;
+    }
+    Some(PowerUsage {
+        watts: (watts * 10.0).round() / 10.0,
+        scope: scope.to_string(),
+    })
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -54,6 +81,7 @@ fn parse_pmset(text: &str) -> Option<PowerInfo> {
         Some(PowerInfo {
             source: source.to_string(),
             battery,
+            usage: None,
         })
     }
 }
@@ -122,6 +150,7 @@ fn linux_power() -> Option<PowerInfo> {
 
     let mut ac_online = false;
     let mut have_ac = false;
+    let mut ac_path: Option<PathBuf> = None;
     let mut battery_path: Option<PathBuf> = None;
 
     for path in &entries {
@@ -132,6 +161,9 @@ fn linux_power() -> Option<PowerInfo> {
             }
         } else if matches!(kind.as_str(), "Mains" | "AC" | "USB" | "USB_C" | "USB_PD") {
             have_ac = true;
+            if ac_path.is_none() {
+                ac_path = Some(path.clone());
+            }
             if read_trim(path.join("online")).as_deref() == Some("1") {
                 ac_online = true;
             }
@@ -142,6 +174,22 @@ fn linux_power() -> Option<PowerInfo> {
     if !have_ac && battery.is_none() {
         return None;
     }
+
+    let usage = battery_path
+        .as_ref()
+        .filter(|_| {
+            battery
+                .as_ref()
+                .is_some_and(|battery| battery.state == "discharging")
+        })
+        .and_then(|path| read_u64(path.join("power_now")))
+        .and_then(|uw| usage_from_microwatts(uw, "battery"))
+        .or_else(|| {
+            ac_path
+                .as_ref()
+                .and_then(|path| read_u64(path.join("power_now")))
+                .and_then(|uw| usage_from_microwatts(uw, "adapter"))
+        });
 
     let source = if ac_online {
         "ac"
@@ -160,7 +208,13 @@ fn linux_power() -> Option<PowerInfo> {
     Some(PowerInfo {
         source: source.to_string(),
         battery,
+        usage,
     })
+}
+
+#[cfg(target_os = "linux")]
+fn usage_from_microwatts(microwatts: u64, scope: &str) -> Option<PowerUsage> {
+    usage_from_watts(microwatts as f64 / 1_000_000.0, scope)
 }
 
 #[cfg(target_os = "linux")]
@@ -282,8 +336,35 @@ fn windows_power() -> Option<PowerInfo> {
         Some(PowerInfo {
             source: source.to_string(),
             battery,
+            usage: windows_usage(),
         })
     }
+}
+
+/// Reads battery charge/discharge rate from the WMI `BatteryStatus` class.
+/// There is no Win32 API that reports instantaneous system wattage, so this
+/// is battery power only and is frequently unavailable.
+#[cfg(windows)]
+fn windows_usage() -> Option<PowerUsage> {
+    let output = crate::detect::command_output(
+        "powershell.exe",
+        &[
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            "Get-CimInstance -Namespace root/wmi -ClassName BatteryStatus \
+             | Select-Object -First 1 -Property DischargeRate,ChargeRate \
+             | ConvertTo-Json -Compress",
+        ],
+    )?;
+
+    let value: serde_json::Value = serde_json::from_str(output.trim()).ok()?;
+    let milliwatts = |name: &str| value.get(name).and_then(serde_json::Value::as_u64);
+
+    milliwatts("DischargeRate")
+        .filter(|rate| *rate > 0)
+        .or_else(|| milliwatts("ChargeRate").filter(|rate| *rate > 0))
+        .and_then(|rate| usage_from_watts(rate as f64 / 1000.0, "battery"))
 }
 
 #[cfg(test)]
@@ -321,5 +402,19 @@ mod tests {
         assert_eq!(battery.percent, Some(100));
         assert_eq!(battery.state, "full");
         assert_eq!(battery.minutes_remaining, None);
+        assert!(info.usage.is_none());
+    }
+
+    #[test]
+    fn rounds_and_rejects_watt_values() {
+        let usage = usage_from_watts(5.174_667, "system").unwrap();
+        assert_eq!(usage.watts, 5.2);
+        assert_eq!(usage.scope, "system");
+
+        assert!(usage_from_watts(f64::NAN, "system").is_none());
+        assert!(usage_from_watts(f64::INFINITY, "system").is_none());
+        assert!(usage_from_watts(-1.0, "system").is_none());
+        assert!(usage_from_watts(0.0, "system").is_none());
+        assert!(usage_from_watts(100_001.0, "system").is_none());
     }
 }

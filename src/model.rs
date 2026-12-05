@@ -103,12 +103,24 @@ pub struct LoadAvg {
 }
 
 #[cfg(feature = "power")]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PowerInfo {
     /// `"ac"`, `"battery"`, or `"unknown"`.
     pub source: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub battery: Option<BatteryInfo>,
+    /// Instantaneous power draw, when the platform exposes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub usage: Option<PowerUsage>,
+}
+
+#[cfg(feature = "power")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PowerUsage {
+    /// Watts, rounded to one decimal place.
+    pub watts: f64,
+    /// What `watts` measures: `"system"`, `"battery"`, or `"adapter"`.
+    pub scope: String,
 }
 
 #[cfg(feature = "power")]

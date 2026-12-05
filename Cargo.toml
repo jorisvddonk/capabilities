@@ -8,7 +8,7 @@ license = "MIT"
 
 [features]
 default = ["power", "fanspeed"]
-power = []
+power = ["dep:smc", "dep:four-char-code"]
 fanspeed = ["dep:smc", "dep:four-char-code"]
 
 [[bin]]
