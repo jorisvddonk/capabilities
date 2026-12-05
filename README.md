@@ -58,6 +58,9 @@ Example shape (values vary by machine):
 
 ```json
 {
+  "_meta": {
+    "generated_in_ms": 190.8
+  },
   "hostname": "myhost",
   "software": {
     "git": {
@@ -129,6 +132,11 @@ Example shape (values vary by machine):
 `linux` is present only on Linux. `loadavg` is present where the OS exposes it
 (Linux/macOS) and omitted on Windows. `software`/`packages` include only tools
 that were actually detected.
+
+`_meta` describes the scan itself. `generated_in_ms` is how long detection
+took, measured immediately before serialization (so it excludes writing the
+document) and rounded to 0.1 ms. It is always present in generated documents
+but optional when deserializing, so older documents without it still load.
 
 `power` and `fanspeed` are described under [build features](#build-features).
 `power.source` is one of `ac`, `battery`, or `unknown`; `battery.state` is one of
@@ -234,6 +242,7 @@ meta-validated before compilation.
 | `windows` | key always present but `undefined` (dropped by JSON) | omitted |
 | `memory` | bytes/1024/1024 as JSON numbers, `unit: "MB"` | integer MiB, `unit: "MB"` |
 | `loadavg` | `Deno.loadavg()` (fails on Windows) | Linux/macOS; omitted on Windows |
+| `_meta` | absent | `{generated_in_ms}` |
 | `power` | absent | `{source, battery?, usage?}` behind the `power` feature |
 | `fanspeed` | absent | `{unit, fans[]}` behind the `fanspeed` feature |
 | bad version components | `null` via `NaN` | `null` via `Option` |

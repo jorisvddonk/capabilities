@@ -183,6 +183,12 @@ Adding a version field (e.g. `"capabilities_version": 1`) is a breaking-ish
 change but makes migrations and verification possible. It also allows the
 verifier to reject or adapt old documents.
 
+`_meta` is the natural place for that: it already carries
+`generated_in_ms` and is ignored by inspection tasks, so
+`_meta.capabilities_version` could be added without touching the capability
+fields. Note that `_meta` is also a convenient escape hatch for
+non-capability diagnostics, which should not grow without bound.
+
 ## Suggested evolution
 
 1. Keep emitting the current SheetBot shape as the default (`--format sheetbot`).

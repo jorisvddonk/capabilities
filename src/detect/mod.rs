@@ -14,10 +14,12 @@ mod os;
 mod power;
 mod software;
 
-use crate::model::Capabilities;
+use crate::model::{Capabilities, Meta};
 
 /// Scan the current system and produce a capabilities document.
 pub fn generate() -> Capabilities {
+    let started = std::time::Instant::now();
+
     let software = software::detect();
     let packages: Vec<String> = software.keys().cloned().collect();
 
@@ -26,20 +28,33 @@ pub fn generate() -> Capabilities {
     #[cfg(feature = "fanspeed")]
     let fanspeed = fanspeed::detect();
 
+    let hostname = os::hostname();
+    let build = os::build_info();
+    let os = os::os_info();
+    let arch = os::arch_name();
+    let memory = memory::detect();
+    let loadavg = load::detect();
+    let linux = os::linux_info();
+
+    // Measured after every detector has run, so `_meta` does not include the
+    // time spent serializing the document it describes.
+    let generated_in_ms = (started.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0;
+
     Capabilities {
-        hostname: os::hostname(),
+        meta: Some(Meta { generated_in_ms }),
+        hostname,
         software,
         packages,
-        build: os::build_info(),
-        os: os::os_info(),
-        arch: os::arch_name(),
+        build,
+        os,
+        arch,
         #[cfg(feature = "power")]
         power,
         #[cfg(feature = "fanspeed")]
         fanspeed,
-        memory: memory::detect(),
-        loadavg: load::detect(),
-        linux: os::linux_info(),
+        memory,
+        loadavg,
+        linux,
     }
 }
 

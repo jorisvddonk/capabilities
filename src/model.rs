@@ -9,6 +9,9 @@ use serde::{Deserialize, Serialize};
 /// order, which keeps generated documents stable and diffable.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Capabilities {
+    /// Metadata about the scan itself (duration, and later maybe version).
+    #[serde(rename = "_meta", skip_serializing_if = "Option::is_none")]
+    pub meta: Option<Meta>,
     pub hostname: String,
     pub software: BTreeMap<String, SoftwareVersion>,
     pub packages: Vec<String>,
@@ -30,6 +33,13 @@ pub struct Capabilities {
     /// Linux distribution details. Only present on Linux.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub linux: Option<LinuxInfo>,
+}
+
+/// Metadata about the scan, emitted as `_meta`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Meta {
+    /// Wall-clock time the whole scan took, in milliseconds.
+    pub generated_in_ms: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -147,4 +157,55 @@ pub struct FanSpeedInfo {
 pub struct Fan {
     pub name: String,
     pub rpm: u64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn document(extra: serde_json::Value) -> serde_json::Value {
+        let mut value = json!({
+            "hostname": "host",
+            "software": {},
+            "packages": [],
+            "build": { "target": "x", "arch": "x", "os": "x", "vendor": "x" },
+            "os": {
+                "os": "linux",
+                "release": { "version": "1.0.0", "major_version": 1, "minor_version": 0, "patch_version": 0 }
+            },
+            "arch": "x86_64",
+            "memory": { "total": 1, "free": 1, "available": 1, "unit": "MB" }
+        });
+        if let (Some(object), Some(extra)) = (value.as_object_mut(), extra.as_object()) {
+            for (key, value) in extra {
+                object.insert(key.clone(), value.clone());
+            }
+        }
+        value
+    }
+
+    #[test]
+    fn meta_round_trips_as_underscore_meta() {
+        let caps: Capabilities =
+            serde_json::from_value(document(json!({ "_meta": { "generated_in_ms": 12.3 } })))
+                .unwrap();
+        assert_eq!(caps.meta.as_ref().unwrap().generated_in_ms, 12.3);
+
+        let value = serde_json::to_value(&caps).unwrap();
+        assert_eq!(
+            value["_meta"]["generated_in_ms"].as_f64(),
+            Some(12.3),
+            "meta must serialize under `_meta`"
+        );
+    }
+
+    #[test]
+    fn documents_without_meta_still_deserialize() {
+        let caps: Capabilities = serde_json::from_value(document(json!({}))).unwrap();
+        assert!(caps.meta.is_none());
+
+        let value = serde_json::to_value(&caps).unwrap();
+        assert!(value.get("_meta").is_none());
+    }
 }
