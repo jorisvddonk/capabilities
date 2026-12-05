@@ -16,6 +16,14 @@ pub struct Capabilities {
     pub os: OsInfo,
     /// Top-level architecture, as reported by SheetBot agent runners.
     pub arch: String,
+    /// Power source and battery details (compiled with the `power` feature).
+    #[cfg(feature = "power")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub power: Option<PowerInfo>,
+    /// Fan speeds (compiled with the `fanspeed` feature).
+    #[cfg(feature = "fanspeed")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fanspeed: Option<FanSpeedInfo>,
     pub memory: MemoryInfo,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub loadavg: Option<LoadAvg>,
@@ -92,4 +100,39 @@ pub struct LoadAvg {
     pub five: f64,
     #[serde(rename = "15min")]
     pub fifteen: f64,
+}
+
+#[cfg(feature = "power")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PowerInfo {
+    /// `"ac"`, `"battery"`, or `"unknown"`.
+    pub source: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub battery: Option<BatteryInfo>,
+}
+
+#[cfg(feature = "power")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatteryInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub percent: Option<u8>,
+    /// `"charging"`, `"discharging"`, `"full"`, `"not_charging"`, or `"unknown"`.
+    pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub minutes_remaining: Option<u64>,
+}
+
+#[cfg(feature = "fanspeed")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FanSpeedInfo {
+    /// Always `"rpm"` for now.
+    pub unit: String,
+    pub fans: Vec<Fan>,
+}
+
+#[cfg(feature = "fanspeed")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fan {
+    pub name: String,
+    pub rpm: u64,
 }

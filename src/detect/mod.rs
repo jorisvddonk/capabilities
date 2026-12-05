@@ -5,9 +5,13 @@
 //! parsing. Every detector degrades to an omitted value instead of failing the
 //! whole scan.
 
+#[cfg(feature = "fanspeed")]
+mod fanspeed;
 mod load;
 mod memory;
 mod os;
+#[cfg(feature = "power")]
+mod power;
 mod software;
 
 use crate::model::Capabilities;
@@ -17,6 +21,11 @@ pub fn generate() -> Capabilities {
     let software = software::detect();
     let packages: Vec<String> = software.keys().cloned().collect();
 
+    #[cfg(feature = "power")]
+    let power = power::detect();
+    #[cfg(feature = "fanspeed")]
+    let fanspeed = fanspeed::detect();
+
     Capabilities {
         hostname: os::hostname(),
         software,
@@ -24,6 +33,10 @@ pub fn generate() -> Capabilities {
         build: os::build_info(),
         os: os::os_info(),
         arch: os::arch_name(),
+        #[cfg(feature = "power")]
+        power,
+        #[cfg(feature = "fanspeed")]
+        fanspeed,
         memory: memory::detect(),
         loadavg: load::detect(),
         linux: os::linux_info(),

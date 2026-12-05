@@ -116,6 +116,41 @@ whole dynamic capability scan fail there (the agent falls back to static
 capabilities). This tool omits `loadavg` on Windows. Canonicalization should
 make absence explicit and make schemas able to say "loadavg if known".
 
+### `power` and `fanspeed` are provisional
+
+These two fields are new, not part of SheetBot's current document, and shaped
+to be useful first rather than final:
+
+```json
+"power": {
+  "source": "ac" | "battery" | "unknown",
+  "battery": {
+    "percent": 82,
+    "state": "charging" | "discharging" | "full" | "not_charging" | "unknown",
+    "minutes_remaining": 205
+  }
+},
+"fanspeed": { "unit": "rpm", "fans": [{ "name": "fan1", "rpm": 1000 }] }
+```
+
+Open questions:
+
+- Should `source` include AC *and* battery simultaneously (some machines report
+  both), or is a single enum enough?
+- Is `minutes_remaining` the right unit/name, and should charge time be
+  reported while charging?
+- Should fan entries identify a hardware location (`left`, `cpu`, `gpu`)
+  instead of positional names? Linux has `fan*_label`, macOS usually has
+  `F{i}ID`, but neither is guaranteed and they do not agree on vocabulary.
+- Should `fanspeed` express percentages or target/current speeds as well, and
+  should a stalled fan (`rpm: 0`) be reported or treated as absent?
+- Should battery health (design capacity, cycle count, condition) be included
+  at all, given it is more device inventory than capability?
+
+Both fields are compiled behind Cargo features (`power`, `fanspeed`) so a build
+can exclude them entirely; canonicalization should decide whether that maps to
+an output flag as well.
+
 ### `linux` is a special case
 
 `linux` details are only meaningful on one OS, and `windows` has a key that is

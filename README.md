@@ -25,6 +25,27 @@ Always use `--release` (or `cargo run --release`). Both `[profile.dev]` and
 `[profile.release]` disable debug info and strip symbols so accidental debug
 artifacts stay small, but release binaries are still smaller and faster.
 
+### Build features
+
+Power and fan-speed detection are optional Cargo features, both enabled by
+default:
+
+| Feature | Adds | Extra dependencies |
+|---|---|---|
+| `power` | `power` field (AC/battery source, charge, time remaining) | none |
+| `fanspeed` | `fanspeed` field (fan RPM) | `smc` + `four-char-code` on macOS only |
+
+```bash
+cargo build --release                              # both (default)
+cargo build --release --no-default-features        # neither
+cargo build --release --no-default-features --features power
+cargo build --release --no-default-features --features fanspeed
+```
+
+A disabled feature omits its field from the output entirely; it is not emitted
+as `null`. The field is also omitted when detection yields nothing (fanless
+machines, desktops without a battery, unsupported platforms).
+
 ## Generate
 
 ```bash
@@ -63,6 +84,18 @@ Example shape (values vary by machine):
     }
   },
   "arch": "aarch64",
+  "power": {
+    "source": "battery",
+    "battery": {
+      "percent": 82,
+      "state": "discharging",
+      "minutes_remaining": 205
+    }
+  },
+  "fanspeed": {
+    "unit": "rpm",
+    "fans": [{ "name": "fan1", "rpm": 1000 }]
+  },
   "memory": {
     "total": 16384,
     "free": 2048,
@@ -92,6 +125,28 @@ Example shape (values vary by machine):
 `linux` is present only on Linux. `loadavg` is present where the OS exposes it
 (Linux/macOS) and omitted on Windows. `software`/`packages` include only tools
 that were actually detected.
+
+`power` and `fanspeed` are described under [build features](#build-features).
+`power.source` is one of `ac`, `battery`, or `unknown`; `battery.state` is one of
+`charging`, `discharging`, `full`, `not_charging`, or `unknown`, and
+`minutes_remaining` is only reported while discharging. `fanspeed.unit` is
+always `rpm` for now, and `fans[].rpm` is a rounded integer.
+
+Detection sources:
+
+| Field | macOS | Linux | Windows |
+|---|---|---|---|
+| `power` | `pmset -g batt` | `/sys/class/power_supply` | `GetSystemPowerStatus` |
+| `fanspeed` | SMC keys `F0Ac`, `F1Ac`, ... via `fans_len()` | `/sys/class/hwmon/fan*_input` (+ `_label`) | `Win32_Fan.DesiredSpeed` via PowerShell |
+
+Notes:
+
+- On macOS the fan count comes from `FNum` (`SMC::fans_len()`), and each speed
+  is read from `F{i}Ac`. The `smc` crate's higher-level `SMC::fans()` needs the
+  `F{i}ID` key, which is absent on some Apple Silicon machines, so fan names are
+  positional (`fan1`, `fan2`, ...).
+- Windows fan detection needs `powershell.exe` and the `Win32_Fan` WMI class.
+  Many machines do not populate it, in which case `fanspeed` is omitted.
 
 ## Verify
 
@@ -165,6 +220,8 @@ meta-validated before compilation.
 | `windows` | key always present but `undefined` (dropped by JSON) | omitted |
 | `memory` | bytes/1024/1024 as JSON numbers, `unit: "MB"` | integer MiB, `unit: "MB"` |
 | `loadavg` | `Deno.loadavg()` (fails on Windows) | Linux/macOS; omitted on Windows |
+| `power` | absent | `{source, battery?}` behind the `power` feature |
+| `fanspeed` | absent | `{unit, fans[]}` behind the `fanspeed` feature |
 | bad version components | `null` via `NaN` | `null` via `Option` |
 | key order | insertion order | deterministic (struct + `BTreeMap`) |
 
@@ -193,6 +250,8 @@ src/
     os.rs                hostname, OS release, Linux /etc/os-release
     memory.rs            Linux /proc/meminfo, macOS vm_stat, Win32
     load.rs              Linux /proc/loadavg, macOS sysctl
+    power.rs             `power` feature: pmset, sysfs, Win32
+    fanspeed.rs          `fanspeed` feature: hwmon, SMC, WMI
   verify.rs              JSON Schema validation
   bin/
     capabilities-generate.rs
