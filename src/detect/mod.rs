@@ -1,0 +1,130 @@
+//! System detection.
+//!
+//! Detection is intentionally shell-light: a handful of well-known commands
+//! (`--version`, `uname`, `sysctl`, ...) plus `/proc` and `/etc/os-release`
+//! parsing. Every detector degrades to an omitted value instead of failing the
+//! whole scan.
+
+mod load;
+mod memory;
+mod os;
+mod software;
+
+use crate::model::Capabilities;
+
+/// Scan the current system and produce a capabilities document.
+pub fn generate() -> Capabilities {
+    let software = software::detect();
+    let packages: Vec<String> = software.keys().cloned().collect();
+
+    Capabilities {
+        hostname: os::hostname(),
+        software,
+        packages,
+        build: os::build_info(),
+        os: os::os_info(),
+        arch: os::arch_name(),
+        memory: memory::detect(),
+        loadavg: load::detect(),
+        linux: os::linux_info(),
+    }
+}
+
+fn command_output(command: &str, args: &[&str]) -> Option<String> {
+    let output = std::process::Command::new(command)
+        .args(args)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+/// Parse the leading decimal digits of `text` (`"20r163906" -> 20`).
+/// Mirrors JavaScript's `parseInt`, including stopping at the first non-digit.
+pub(crate) fn leading_u64(text: &str) -> Option<u64> {
+    let digits: String = text
+        .trim()
+        .chars()
+        .take_while(|c| c.is_ascii_digit())
+        .collect();
+    if digits.is_empty() {
+        None
+    } else {
+        digits.parse().ok()
+    }
+}
+
+/// Build a [`crate::model::SoftwareVersion`] from a raw version string.
+pub(crate) fn version_from(raw: &str) -> crate::model::SoftwareVersion {
+    let version = raw.trim().trim_start_matches('v').to_string();
+    crate::model::SoftwareVersion {
+        major_version: version.split('.').next().and_then(leading_u64),
+        minor_version: version.split('.').nth(1).and_then(leading_u64),
+        patch_version: version
+            .split('.')
+            .nth(2)
+            .and_then(|patch| patch.split(['-', 'r']).next())
+            .and_then(leading_u64),
+        version,
+    }
+}
+
+/// Build a version-shaped value for an OS/kernel release string.
+pub(crate) fn release_from(raw: &str) -> crate::model::Release {
+    let version = raw.trim().to_string();
+    crate::model::Release {
+        major_version: version.split('.').next().and_then(leading_u64),
+        minor_version: version.split('.').nth(1).and_then(leading_u64),
+        patch_version: version
+            .split('.')
+            .nth(2)
+            .and_then(|patch| patch.split(['-', 'r']).next())
+            .and_then(leading_u64),
+        version,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_leading_components_like_parse_int() {
+        assert_eq!(leading_u64("20r163906"), Some(20));
+        assert_eq!(leading_u64("0-45-generic"), Some(0));
+        assert_eq!(leading_u64("abc"), None);
+    }
+
+    #[test]
+    fn parses_full_versions() {
+        let v = version_from("2.39.5");
+        assert_eq!(v.version, "2.39.5");
+        assert_eq!(v.major_version, Some(2));
+        assert_eq!(v.minor_version, Some(39));
+        assert_eq!(v.patch_version, Some(5));
+    }
+
+    #[test]
+    fn parses_vbox_revision_versions() {
+        let v = version_from("7.0.20r163906");
+        assert_eq!(v.version, "7.0.20r163906");
+        assert_eq!(v.major_version, Some(7));
+        assert_eq!(v.minor_version, Some(0));
+        assert_eq!(v.patch_version, Some(20));
+    }
+
+    #[test]
+    fn missing_components_are_null() {
+        let v = version_from("2.39");
+        assert_eq!(v.major_version, Some(2));
+        assert_eq!(v.minor_version, Some(39));
+        assert_eq!(v.patch_version, None);
+
+        let r = release_from("6.11.0-45-generic");
+        assert_eq!(r.major_version, Some(6));
+        assert_eq!(r.minor_version, Some(11));
+        assert_eq!(r.patch_version, Some(0));
+    }
+}

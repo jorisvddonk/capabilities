@@ -1,0 +1,33 @@
+[package]
+name = "capabilities"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Generate and verify system capability documents (SheetBot-compatible)"
+license = "MIT"
+
+[[bin]]
+name = "capabilities-generate"
+path = "src/bin/capabilities-generate.rs"
+
+[[bin]]
+name = "capabilities-verify"
+path = "src/bin/capabilities-verify.rs"
+
+[dependencies]
+# `resolve-file` allows local `$ref`s; HTTP resolution is deliberately disabled.
+jsonschema = { version = "0.64", default-features = false, features = ["resolve-file"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Disk-space conscious defaults. Always build/run with --release; the dev
+# profile is only configured this way so an accidental `cargo run` does not
+# produce multi-gigabyte debug artifacts.
+[profile.dev]
+debug = 0
+strip = "symbols"
+opt-level = 0
+
+[profile.release]
+debug = 0
+strip = "symbols"

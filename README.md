@@ -1,0 +1,206 @@
+# capabilities
+
+Two small CLI tools for SheetBot-style system capability documents:
+
+- **`capabilities-generate`** scans the current machine (macOS, Linux, Windows)
+  and writes a capabilities JSON document.
+- **`capabilities-verify`** validates a capabilities document against a supplied
+  JSON Schema (the same direction SheetBot uses for `capabilitiesSchema`).
+
+This is the "current SheetBot shape, done properly" starting point. The output
+format deliberately matches `sheetbot/scripts/lib/capabilities.ts` (plus the
+top-level `arch` added by the agent runners), with a few robustness fixes and
+documented deviations. Canonicalization is intentionally a separate next step;
+see [`CANONICALIZATION.md`](CANONICALIZATION.md).
+
+## Build
+
+```bash
+cargo build --release
+# binaries: target/release/capabilities-generate
+#           target/release/capabilities-verify
+```
+
+Always use `--release` (or `cargo run --release`). Both `[profile.dev]` and
+`[profile.release]` disable debug info and strip symbols so accidental debug
+artifacts stay small, but release binaries are still smaller and faster.
+
+## Generate
+
+```bash
+capabilities-generate                     # pretty JSON on stdout
+capabilities-generate --compact           # single-line JSON
+capabilities-generate -o caps.json        # write to a file
+```
+
+Example shape (values vary by machine):
+
+```json
+{
+  "hostname": "myhost",
+  "software": {
+    "git": {
+      "version": "2.39.5",
+      "major_version": 2,
+      "minor_version": 39,
+      "patch_version": 5
+    }
+  },
+  "packages": ["git"],
+  "build": {
+    "target": "aarch64-apple-darwin",
+    "arch": "aarch64",
+    "os": "darwin",
+    "vendor": "apple"
+  },
+  "os": {
+    "os": "darwin",
+    "release": {
+      "version": "24.6.0",
+      "major_version": 24,
+      "minor_version": 6,
+      "patch_version": 0
+    }
+  },
+  "arch": "aarch64",
+  "memory": {
+    "total": 16384,
+    "free": 2048,
+    "available": 8192,
+    "unit": "MB"
+  },
+  "loadavg": {
+    "1min": 1.23,
+    "5min": 1.45,
+    "15min": 1.67
+  },
+  "linux": {
+    "pretty_name": "Ubuntu 24.04.1 LTS",
+    "name": "Ubuntu",
+    "versionCodename": "noble",
+    "versionId": "24.04",
+    "release": {
+      "version": "24.04.1",
+      "major_version": 24,
+      "minor_version": 4,
+      "patch_version": 1
+    }
+  }
+}
+```
+
+`linux` is present only on Linux. `loadavg` is present where the OS exposes it
+(Linux/macOS) and omitted on Windows. `software`/`packages` include only tools
+that were actually detected.
+
+## Verify
+
+`capabilities-verify` treats the supplied JSON as a JSON Schema and validates
+the capabilities document against it:
+
+```bash
+capabilities-verify schema.json                 # scan this system, then verify
+capabilities-verify -c caps.json schema.json    # verify an existing document
+capabilities-verify --json schema.json          # machine-readable result
+cat schema.json | capabilities-verify -         # schema from stdin
+```
+
+Exit codes:
+
+| Code | Meaning |
+|------|---------|
+| `0`  | capabilities match the schema |
+| `1`  | capabilities do not match the schema |
+| `2`  | usage, I/O, JSON, or schema-compilation error |
+
+Examples of schemas tasks use today:
+
+```json
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "packages": {
+      "type": "array",
+      "allOf": [{ "contains": { "const": "git" } }]
+    }
+  },
+  "required": ["packages"]
+}
+```
+
+```json
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "os": {
+      "anyOf": [
+        { "const": "darwin" },
+        {
+          "type": "object",
+          "properties": { "os": { "const": "darwin" } },
+          "required": ["os"]
+        }
+      ]
+    }
+  },
+  "required": ["os"]
+}
+```
+
+Local `$ref` files are resolved. HTTP resolution is disabled. The schema is
+meta-validated before compilation.
+
+## Parity with SheetBot
+
+| Area | SheetBot dynamic capabilities | This tool |
+|---|---|---|
+| `software` | `git`, `virtualbox`, `clang`, `cmake`, `node`, `uv`, `deno`, `scons` | same list |
+| `packages` | detected software keys + static packages | detected software keys (sorted) |
+| `os` | object: `{os, release}` | same |
+| top-level `arch` | added by runners, not the lib | always present |
+| `build` | `Deno.build` | actual Cargo target triple split into target/arch/os/vendor |
+| `linux` | only on Linux; from `/etc/os-release` | same |
+| `windows` | key always present but `undefined` (dropped by JSON) | omitted |
+| `memory` | bytes/1024/1024 as JSON numbers, `unit: "MB"` | integer MiB, `unit: "MB"` |
+| `loadavg` | `Deno.loadavg()` (fails on Windows) | Linux/macOS; omitted on Windows |
+| bad version components | `null` via `NaN` | `null` via `Option` |
+| key order | insertion order | deterministic (struct + `BTreeMap`) |
+
+Known deliberate deviations:
+
+- `arch` uses Rust's target architecture (`x86_64`, `aarch64`, ...), which
+  matches Deno's values on common platforms.
+- Memory is integer MiB rather than a byte-derived float. Schemas compare
+  numbers, so this is compatible; it avoids `16384.0`-style output.
+- Windows does not fail entirely because of `loadavg`.
+- Missing version components serialize as `null` rather than being absent.
+- `packages` is sorted, and `software` is emitted in deterministic key order.
+
+These deviations, plus the bigger `os`-shape/`arch`/vocabulary questions, are
+tracked in [`CANONICALIZATION.md`](CANONICALIZATION.md).
+
+## Layout
+
+```
+src/
+  lib.rs                 public API
+  model.rs               serializable capability document
+  detect/
+    mod.rs               generate() + shared parsers
+    software.rs          tool version detection
+    os.rs                hostname, OS release, Linux /etc/os-release
+    memory.rs            Linux /proc/meminfo, macOS vm_stat, Win32
+    load.rs              Linux /proc/loadavg, macOS sysctl
+  verify.rs              JSON Schema validation
+  bin/
+    capabilities-generate.rs
+    capabilities-verify.rs
+```
+
+## Tests
+
+```bash
+cargo test --release
+```
