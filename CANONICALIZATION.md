@@ -257,11 +257,16 @@ directories a task uses, and is there room — and is part of the same feature:
 
 Open questions:
 
-- `writable` is currently established by creating and deleting a probe file,
-  which is a write on a supposedly read-only scan. Is a side effect acceptable
-  for this field, should it be opt-in (`--write-probe`) instead of opt-out, or
-  should the document settle for permission bits and `ro` mount flags and
-  accept being wrong for quotas and full filesystems?
+- `writable` has two implementations. The default probes by creating and
+  deleting a one-byte file, which is exact but writes; `--writable permissions`
+  asks `access(2)` instead, which never writes and still accounts for ACLs,
+  read-only mounts, and mandatory access control, but cannot see quotas or a
+  full filesystem. `_meta.writable_check` records which ran. Should the document
+  standardize on one, or is carrying the method acceptable for a field that
+  consumers will treat as a boolean?
+- Permission-based checks are Unix-only here; Windows would need the
+  security-descriptor APIs. Is an omitted field on one platform preferable to a
+  weaker approximation, or should the tool grow a Windows ACL check?
 - `tmp` resolves through the environment, so it is `$TMPDIR` on macOS and
   usually `/tmp` elsewhere. That makes the field useful for "can I write temp
   files" but unstable for cross-machine comparison. Should both be reported

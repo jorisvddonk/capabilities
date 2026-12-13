@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::detect::Options;
+use crate::detect::{Options, WritableCheck};
 use crate::model::{DiskInfo, PathInfo, PathsInfo, SpaceInfo};
 
 /// The directories a task usually writes to, with their writability and the
@@ -64,10 +64,43 @@ fn inspect(
 
     PathInfo {
         path: dir.display().to_string(),
-        writable: options.write_probe.then(|| probe_write(dir)),
+        writable: writable(dir, options.writable),
         device,
         space,
     }
+}
+
+/// Whether this process may write in `dir`, per the requested check.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+fn writable(dir: &Path, check: WritableCheck) -> Option<bool> {
+    match check {
+        WritableCheck::Off => None,
+        WritableCheck::Probe => Some(probe_write(dir)),
+        WritableCheck::Permissions => permission_writable(dir),
+    }
+}
+
+/// Asks the kernel whether a write would be permitted, without writing.
+///
+/// `access(2)` evaluates mode bits against the real user and group IDs, ACLs,
+/// whether the filesystem is mounted read-only, and mandatory access control
+/// such as SELinux. What it cannot know is whether there is actually room:
+/// quotas and a full filesystem still let this return `true`, which is why the
+/// space is reported separately.
+#[cfg(unix)]
+fn permission_writable(dir: &Path) -> Option<bool> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    Some(unsafe { libc::access(path.as_ptr(), libc::W_OK) } == 0)
+}
+
+/// Windows exposes no dependency-free equivalent: ACL evaluation needs the
+/// security-descriptor APIs, so this check is Unix-only. The probe still works
+/// there.
+#[cfg(not(unix))]
+fn permission_writable(_dir: &Path) -> Option<bool> {
+    None
 }
 
 /// Drops a trailing separator so `$TMPDIR`'s `/var/folders/.../T/` prints as a
@@ -91,13 +124,13 @@ fn home_dir() -> Option<PathBuf> {
         .filter(|path| path.is_dir())
 }
 
-/// Whether this process can create a file in `dir`.
+/// Whether this process can create a file in `dir`, by actually doing it.
 ///
-/// Permissions alone are not enough: a read-only mount, a full filesystem, a
-/// quota, or a sticky-bit rule can all reject an otherwise permitted write, so
-/// the check creates a uniquely named probe file, writes one byte, and removes
-/// it. The byte is what catches a full filesystem, which a zero-length create
-/// would not.
+/// This is the exact answer: it catches read-only mounts, full filesystems,
+/// quotas, and immutable flags, none of which can be inferred from metadata.
+/// The check creates a uniquely named file, writes one byte (a zero-length
+/// create succeeds on a full filesystem and would therefore lie), and removes
+/// it. Use [`WritableCheck::Permissions`] to avoid the write.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 fn probe_write(dir: &Path) -> bool {
     use std::io::Write;
@@ -246,8 +279,55 @@ mod tests {
         assert_eq!((space.total, space.free), (512000, 307200));
         assert_eq!(space.unit, "MB");
 
-        // With probing disabled the field is absent rather than `false`.
-        let info = inspect(&dir, Options { write_probe: false }, synthetic_space);
+        // With the check disabled the field is absent rather than `false`.
+        let info = inspect(
+            &dir,
+            Options {
+                writable: WritableCheck::Off,
+            },
+            synthetic_space,
+        );
+        assert_eq!(info.writable, None);
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn permission_check_reads_directory_modes() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = scratch("permissions");
+        assert_eq!(permission_writable(&dir), Some(true));
+
+        // Root bypasses permission bits, so a read-only directory still looks
+        // writable to it.
+        let root = unsafe { libc::geteuid() } == 0;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        if !root {
+            assert_eq!(permission_writable(&dir), Some(false));
+        }
+
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn omits_writable_in_permissions_mode_when_unsupported() {
+        // Documents the platform split: Unix answers the question, Windows
+        // cannot without the ACL APIs.
+        let dir = scratch("perm-unsupported");
+        let info = inspect(
+            &dir,
+            Options {
+                writable: WritableCheck::Permissions,
+            },
+            synthetic_space,
+        );
+
+        #[cfg(unix)]
+        assert_eq!(info.writable, Some(true));
+        #[cfg(not(unix))]
         assert_eq!(info.writable, None);
 
         std::fs::remove_dir_all(&dir).unwrap();

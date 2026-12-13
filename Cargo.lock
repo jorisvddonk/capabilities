@@ -82,6 +82,7 @@ version = "0.3.0"
 dependencies = [
  "four-char-code",
  "jsonschema",
+ "libc",
  "serde",
  "serde_json",
  "smc",

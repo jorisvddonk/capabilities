@@ -104,7 +104,7 @@ Hardware detection is optional per group, all enabled by default:
 |---|---|---|
 | `cpu` | `cpu` field (model, cores, clocks) | none |
 | `gpu` | `gpu` field (devices, VRAM) | none |
-| `disks` | `disks` and `paths` fields (filesystems and writable directories) | none |
+| `disks` | `disks` and `paths` fields (filesystems and writable directories) | `libc` on Unix (permission check only) |
 | `power` | `power` field (source, battery, wattage) | `smc` + `four-char-code` on macOS only |
 | `fanspeed` | `fanspeed` field (fan RPM) | `smc` + `four-char-code` on macOS only |
 
@@ -125,7 +125,8 @@ machines, desktops without a battery, unsupported platforms).
 capabilities-generate                     # pretty JSON on stdout
 capabilities-generate --compact           # single-line JSON
 capabilities-generate -o caps.json        # write to a file
-capabilities-generate --no-write-probe    # do not touch the filesystem at all
+capabilities-generate --writable permissions   # decide writability without writing
+capabilities-generate --writable off           # omit writability entirely
 ```
 
 Example shape (values vary by machine):
@@ -284,16 +285,32 @@ temporary directory, so `$TMPDIR` is honoured rather than assuming `/tmp`), and
 `space` of the filesystem behind it, so one schema can require "temp is
 writable and has room" without correlating against `disks`.
 
-`writable` is measured, not inferred from permission bits: the tool creates a
-uniquely named file, writes one byte, and removes it. That catches read-only
-mounts, full filesystems, and quota limits, which a metadata check cannot see.
-Writing that probe is the scan's only side effect; pass `--no-write-probe` to
-suppress it, in which case `writable` is omitted rather than guessed.
+`writable` comes from one of three checks, selected with `--writable` and
+recorded in `_meta.writable_check`:
+
+| Mode | How | Sees | Misses |
+|---|---|---|---|
+| `probe` (default) | create a uniquely named file, write one byte, remove it | mode bits, ACLs, read-only mounts, full filesystems, quotas, immutable flags | — |
+| `permissions` | `access(2)` on the directory | mode bits, ACLs, read-only mounts, SELinux/AppArmor | quotas and a full filesystem; Unix only |
+| `off` | nothing | — | everything; the field is omitted |
+
+`permissions` is the no-write answer: it asks the kernel the same question a
+write would ask, so a directory with `drwxrwxrwx` permissions but a deny-write
+ACL correctly reports `false`. What it cannot know is whether there is actually
+room, which is what `space.free` is for — a schema that needs both should
+require `writable` *and* a `space.free` minimum. Windows has no dependency-free
+equivalent for this check (ACL evaluation needs the security-descriptor APIs),
+so `writable` is omitted there in `permissions` mode; `probe` still works.
+
+Only `probe` touches the filesystem. Probe files are named
+`.capabilities-write-probe-<pid>-<nanos>` and are removed immediately.
 
 `_meta.generated_in_ms` is how long detection took, measured immediately before
 serialization (so it excludes writing the document) and rounded to 0.1 ms. It is
 always present in generated documents but optional when deserializing, so
-documents without it still load.
+documents without it still load. `_meta.writable_check` records how
+`paths.*.writable` was determined (`probe`, `permissions`, or `off`), so a
+consumer can tell a measured value from an inferred one.
 
 `cpu` reports `type` (the OS's model string), physical `cores`, and
 `logical_cores` (hardware threads). `max_mhz` and `current_mhz` are optional:
@@ -327,7 +344,7 @@ validates the capabilities document against it:
 capabilities-verify schema.json                  # scan this system, then verify
 capabilities-verify -c caps.json schema.json     # verify an existing document
 capabilities-verify --json schema.json           # machine-readable result
-capabilities-verify --no-write-probe schema.json # verify without writing files
+capabilities-verify --writable permissions schema.json  # verify without writing
 cat schema.json | capabilities-verify -          # schema from stdin
 ```
 
@@ -443,11 +460,17 @@ Notes and limits:
   lands on, including network mounts, because that is the space a write would
   actually consume. Use `paths` for "can I write here and is there room", and
   `disks` for "what local storage exists".
+- Permissions are not a substitute for space. A directory can be writable with
+  zero bytes free, so gate on `space.free` as well when a task needs room.
 - The write probe is skipped when a directory does not exist, when the process
   lacks permission, or when the filesystem reports no space for a one-byte
   write. Probe files are named `.capabilities-write-probe-<pid>-<nanos>` and
   removed immediately; a crash between create and remove is the only way one
   survives.
+- `--writable permissions` is Unix-only. On Windows the ACL evaluation needed
+  for an equivalent check is not available without platform crates, so the
+  field is omitted rather than approximated from `FILE_ATTRIBUTE_READONLY`,
+  which says nothing about a directory.
 - `cpu.current_mhz` is a snapshot, not an average under load. Linux takes the
   fastest core reported by `cpufreq`; Windows trusts CIM's `CurrentClockSpeed`,
   which some firmware pins to the base clock. Apple Silicon reports no clocks.

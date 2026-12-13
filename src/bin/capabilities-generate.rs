@@ -6,7 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use capabilities::{Options, generate_with};
+use capabilities::{Options, WritableCheck, generate_with};
 
 const HELP: &str = "\
 capabilities-generate - scan this system and emit a capabilities document
@@ -17,10 +17,15 @@ USAGE:
 OPTIONS:
     -o, --output <FILE>   Write JSON to FILE instead of stdout
         --compact         Emit single-line JSON instead of pretty JSON
-        --no-write-probe  Do not test writability of paths.* (no writes at all)
+        --writable <MODE> How to decide whether paths.* are writable:
+                            probe        create and remove a test file (default)
+                            permissions  ask the OS, no writes (Unix only)
+                            off          omit the field
+        --no-write-probe  Alias for --writable off
     -h, --help            Print this help
     -V, --version         Print version";
-const USAGE: &str = "usage: capabilities-generate [-o FILE] [--compact] [--no-write-probe]";
+const USAGE: &str =
+    "usage: capabilities-generate [-o FILE] [--compact] [--writable probe|permissions|off]";
 
 fn main() -> ExitCode {
     match run() {
@@ -36,7 +41,7 @@ fn main() -> ExitCode {
 fn run() -> Result<(), String> {
     let mut output: Option<PathBuf> = None;
     let mut compact = false;
-    let mut write_probe = true;
+    let mut writable = WritableCheck::default();
     let mut args = env::args().skip(1).peekable();
 
     while let Some(arg) = args.next() {
@@ -50,7 +55,11 @@ fn run() -> Result<(), String> {
                 return Ok(());
             }
             "--compact" => compact = true,
-            "--no-write-probe" => write_probe = false,
+            "--no-write-probe" => writable = WritableCheck::Off,
+            "--writable" => {
+                let value = args.next().ok_or("missing value for --writable")?;
+                writable = value.parse()?;
+            }
             "-o" | "--output" => {
                 let value = args.next().ok_or("missing value for --output")?;
                 output = Some(PathBuf::from(value));
@@ -59,7 +68,7 @@ fn run() -> Result<(), String> {
         }
     }
 
-    let capabilities = generate_with(Options { write_probe });
+    let capabilities = generate_with(Options { writable });
     let json = if compact {
         serde_json::to_string(&capabilities)
     } else {

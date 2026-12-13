@@ -59,6 +59,10 @@ pub struct Capabilities {
 pub struct Meta {
     /// Wall-clock time the whole scan took, in milliseconds.
     pub generated_in_ms: f64,
+    /// How `paths.*.writable` was determined: `"probe"`, `"permissions"`, or
+    /// `"off"`. Absent when the `disks` feature is disabled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub writable_check: Option<String>,
 }
 
 #[cfg(feature = "cpu")]

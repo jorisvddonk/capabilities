@@ -7,7 +7,7 @@ use std::io::Read;
 use std::process::ExitCode;
 
 use capabilities::verify::verify as verify_capabilities;
-use capabilities::{Options, generate_with};
+use capabilities::{Options, WritableCheck, generate_with};
 use serde_json::Value;
 
 const HELP: &str = "\
@@ -26,7 +26,9 @@ ARGS:
 OPTIONS:
     -c, --capabilities <FILE> Validate this capabilities JSON instead of scanning
         --json                Emit a machine-readable result object
-        --no-write-probe      Do not test writability of paths.* when scanning
+        --writable <MODE>     How to decide if paths.* are writable when
+                              scanning: probe (default), permissions, or off
+        --no-write-probe      Alias for --writable off
     -h, --help                Print this help
     -V, --version             Print version
 
@@ -34,7 +36,8 @@ EXIT CODES:
     0  capabilities match the schema
     1  capabilities do not match the schema
     2  usage, I/O, JSON, or schema error";
-const USAGE: &str = "usage: capabilities-verify [-c FILE] [--json] [--no-write-probe] <SCHEMA>";
+const USAGE: &str =
+    "usage: capabilities-verify [-c FILE] [--json] [--writable probe|permissions|off] <SCHEMA>";
 
 fn main() -> ExitCode {
     match run() {
@@ -51,7 +54,7 @@ fn run() -> Result<ExitCode, String> {
     let mut schema_path: Option<String> = None;
     let mut capabilities_path: Option<String> = None;
     let mut json_output = false;
-    let mut write_probe = true;
+    let mut writable = WritableCheck::default();
     let mut args = env::args().skip(1);
 
     while let Some(arg) = args.next() {
@@ -65,7 +68,11 @@ fn run() -> Result<ExitCode, String> {
                 return Ok(ExitCode::SUCCESS);
             }
             "--json" => json_output = true,
-            "--no-write-probe" => write_probe = false,
+            "--no-write-probe" => writable = WritableCheck::Off,
+            "--writable" => {
+                let value = args.next().ok_or("missing value for --writable")?;
+                writable = value.parse()?;
+            }
             "-c" | "--capabilities" => {
                 let value = args.next().ok_or("missing value for --capabilities")?;
                 capabilities_path = Some(value);
@@ -86,7 +93,7 @@ fn run() -> Result<ExitCode, String> {
 
     let capabilities_value = match capabilities_path {
         Some(path) => read_json(&path, "capabilities")?,
-        None => serde_json::to_value(generate_with(Options { write_probe }))
+        None => serde_json::to_value(generate_with(Options { writable }))
             .map_err(|error| format!("could not serialize capabilities: {error}"))?,
     };
 

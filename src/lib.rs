@@ -12,5 +12,5 @@ pub mod detect;
 pub mod model;
 pub mod verify;
 
-pub use detect::{Options, generate, generate_with};
+pub use detect::{Options, WritableCheck, generate, generate_with};
 pub use model::Capabilities;

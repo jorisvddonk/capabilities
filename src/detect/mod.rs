@@ -27,20 +27,54 @@ mod software;
 
 use crate::model::{Capabilities, Meta};
 
-/// Knobs for [`generate_with`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Options {
-    /// Create a throwaway file to test whether `paths.*` are writable.
+/// How `paths.*.writable` is determined.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WritableCheck {
+    /// Create and remove a throwaway file. Exact, but writes one byte.
+    #[default]
+    Probe,
+    /// Ask the OS whether a write would be permitted, without writing.
     ///
-    /// Disable this for read-only or audited systems; the affected entries
-    /// then omit `writable` instead of guessing.
-    pub write_probe: bool,
+    /// Implemented on Unix via `access(2)`, which accounts for mode bits,
+    /// ACLs, read-only mounts, and mandatory access control. It cannot see
+    /// quotas or free space, and is not implemented on Windows, so `writable`
+    /// is omitted there.
+    Permissions,
+    /// Omit `writable` entirely.
+    Off,
 }
 
-impl Default for Options {
-    fn default() -> Self {
-        Self { write_probe: true }
+impl WritableCheck {
+    /// The name used in `_meta.writable_check`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Probe => "probe",
+            Self::Permissions => "permissions",
+            Self::Off => "off",
+        }
     }
+}
+
+impl std::str::FromStr for WritableCheck {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "probe" => Ok(Self::Probe),
+            "permissions" => Ok(Self::Permissions),
+            "off" | "none" => Ok(Self::Off),
+            other => Err(format!(
+                "unknown writable check {other:?} (expected probe, permissions, or off)"
+            )),
+        }
+    }
+}
+
+/// Knobs for [`generate_with`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Options {
+    /// How to determine whether `paths.*` are writable.
+    pub writable: WritableCheck,
 }
 
 /// Scan the current system and produce a capabilities document.
@@ -80,8 +114,16 @@ pub fn generate_with(options: Options) -> Capabilities {
     // time spent serializing the document it describes.
     let generated_in_ms = (started.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0;
 
+    #[cfg(feature = "disks")]
+    let writable_check = Some(options.writable.as_str().to_string());
+    #[cfg(not(feature = "disks"))]
+    let writable_check = None;
+
     Capabilities {
-        meta: Some(Meta { generated_in_ms }),
+        meta: Some(Meta {
+            generated_in_ms,
+            writable_check,
+        }),
         hostname,
         software,
         packages,
