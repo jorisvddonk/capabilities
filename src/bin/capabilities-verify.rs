@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 The capabilities authors
+// SPDX-License-Identifier: MIT-0
+
 use std::env;
 use std::fs;
 use std::io::Read;

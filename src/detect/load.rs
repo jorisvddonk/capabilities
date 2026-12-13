@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 The capabilities authors
+// SPDX-License-Identifier: MIT-0
+
 #[cfg(target_os = "macos")]
 use crate::detect::command_output;
 use crate::model::LoadAvg;

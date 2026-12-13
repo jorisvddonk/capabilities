@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 The capabilities authors
+// SPDX-License-Identifier: MIT-0
+
 #[cfg(any(target_os = "macos", test))]
 use crate::model::BatteryInfo;
 use crate::model::{PowerInfo, PowerUsage};

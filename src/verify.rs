@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 The capabilities authors
+// SPDX-License-Identifier: MIT-0
+
 //! JSON Schema verification.
 //!
 //! `capabilities-verify` treats the provided JSON document as a JSON Schema

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 The capabilities authors
+// SPDX-License-Identifier: MIT-0
+
 #[cfg(any(target_os = "linux", test))]
 use std::collections::BTreeMap;
 

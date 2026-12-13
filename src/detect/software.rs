@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 The capabilities authors
+// SPDX-License-Identifier: MIT-0
+
 use std::collections::BTreeMap;
 
 use crate::detect::{command_output, version_from};

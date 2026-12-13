@@ -13,6 +13,21 @@ top-level `arch` added by the agent runners), with a few robustness fixes and
 documented deviations. Canonicalization is intentionally a separate next step;
 see [`CANONICALIZATION.md`](CANONICALIZATION.md).
 
+## Install
+
+Prebuilt archives are attached to
+[GitHub releases](https://github.com/jorisvddonk/capabilities/releases):
+macOS (Apple Silicon), Linux (x86_64, aarch64, armv7; GNU and static musl), and
+Windows (x86_64). Each archive contains `capabilities-generate`,
+`capabilities-verify`, the README, and the license.
+
+The macOS binaries are not signed or notarized. Gatekeeper may quarantine a
+downloaded copy; clearing it is a one-liner:
+
+```bash
+xattr -d com.apple.quarantine capabilities-generate capabilities-verify
+```
+
 ## Build
 
 ```bash
@@ -341,3 +356,9 @@ src/
 ```bash
 cargo test --release
 ```
+
+## License
+
+MIT-0 (MIT No Attribution). See [`LICENSE`](LICENSE). Source files carry
+`SPDX-License-Identifier: MIT-0` headers; the crate metadata uses the same
+identifier.

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 The capabilities authors
+// SPDX-License-Identifier: MIT-0
+
 //! Generate and verify SheetBot-style capability documents.
 //!
 //! The generated document intentionally mirrors the shape produced by

@@ -1,10 +1,10 @@
 [package]
 name = "capabilities"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
 description = "Generate and verify system capability documents (SheetBot-compatible)"
-license = "MIT"
+license = "MIT-0"
 
 [features]
 default = ["cpu", "gpu", "power", "fanspeed"]

@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 The capabilities authors
+// SPDX-License-Identifier: MIT-0
+
 //! System detection.
 //!
 //! Detection is intentionally shell-light: a handful of well-known commands
