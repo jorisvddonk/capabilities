@@ -239,6 +239,42 @@ what a task actually writes to. Open questions:
 - Capacity is reported in MiB like `memory`, but users reason about disks in
   decimal GB. Is one unit across the document worth the mismatch?
 
+`paths` answers the companion question — can this process write to the
+directories a task uses, and is there room — and is part of the same feature:
+
+```json
+"paths": {
+  "home": { "path": "/home/example", "writable": true,
+            "device": "/dev/sda1",
+            "space": { "total": 512000, "free": 307200, "unit": "MB" } },
+  "tmp":  { "path": "/tmp", "writable": true, "device": "/dev/sda1",
+            "space": { "total": 512000, "free": 307200, "unit": "MB" } },
+  "cwd":  { "path": "/home/example/project", "writable": true,
+            "device": "/dev/sda1",
+            "space": { "total": 512000, "free": 307200, "unit": "MB" } }
+}
+```
+
+Open questions:
+
+- `writable` is currently established by creating and deleting a probe file,
+  which is a write on a supposedly read-only scan. Is a side effect acceptable
+  for this field, should it be opt-in (`--write-probe`) instead of opt-out, or
+  should the document settle for permission bits and `ro` mount flags and
+  accept being wrong for quotas and full filesystems?
+- `tmp` resolves through the environment, so it is `$TMPDIR` on macOS and
+  usually `/tmp` elsewhere. That makes the field useful for "can I write temp
+  files" but unstable for cross-machine comparison. Should both be reported
+  (`tmp` and the platform default), or should the path be fixed?
+- Directories are a fixed set of three. Real tasks care about the workspace
+  they were given, which is not necessarily the working directory. Should
+  `paths` become an array that accepts caller-supplied paths?
+- Symlinked directories (`/tmp` is `/private/tmp` on macOS) report the path as
+  given, while `device` and `space` describe where it resolves to. Is that
+  split acceptable, or should the resolved path be included?
+- A path can pass the probe and fail seconds later (filesystem fills, permissions
+  change). `writable` is a snapshot, like `current_mhz`, and is not a guarantee.
+
 Compiled behind the `disks` feature, like the other hardware groups.
 
 ### `linux` is a special case

@@ -6,7 +6,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use capabilities::generate;
+use capabilities::{Options, generate_with};
 
 const HELP: &str = "\
 capabilities-generate - scan this system and emit a capabilities document
@@ -17,9 +17,10 @@ USAGE:
 OPTIONS:
     -o, --output <FILE>   Write JSON to FILE instead of stdout
         --compact         Emit single-line JSON instead of pretty JSON
+        --no-write-probe  Do not test writability of paths.* (no writes at all)
     -h, --help            Print this help
     -V, --version         Print version";
-const USAGE: &str = "usage: capabilities-generate [-o FILE] [--compact]";
+const USAGE: &str = "usage: capabilities-generate [-o FILE] [--compact] [--no-write-probe]";
 
 fn main() -> ExitCode {
     match run() {
@@ -35,6 +36,7 @@ fn main() -> ExitCode {
 fn run() -> Result<(), String> {
     let mut output: Option<PathBuf> = None;
     let mut compact = false;
+    let mut write_probe = true;
     let mut args = env::args().skip(1).peekable();
 
     while let Some(arg) = args.next() {
@@ -48,6 +50,7 @@ fn run() -> Result<(), String> {
                 return Ok(());
             }
             "--compact" => compact = true,
+            "--no-write-probe" => write_probe = false,
             "-o" | "--output" => {
                 let value = args.next().ok_or("missing value for --output")?;
                 output = Some(PathBuf::from(value));
@@ -56,7 +59,7 @@ fn run() -> Result<(), String> {
         }
     }
 
-    let capabilities = generate();
+    let capabilities = generate_with(Options { write_probe });
     let json = if compact {
         serde_json::to_string(&capabilities)
     } else {

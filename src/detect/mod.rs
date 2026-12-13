@@ -19,14 +19,37 @@ mod gpu;
 mod load;
 mod memory;
 mod os;
+#[cfg(feature = "disks")]
+mod paths;
 #[cfg(feature = "power")]
 mod power;
 mod software;
 
 use crate::model::{Capabilities, Meta};
 
+/// Knobs for [`generate_with`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Options {
+    /// Create a throwaway file to test whether `paths.*` are writable.
+    ///
+    /// Disable this for read-only or audited systems; the affected entries
+    /// then omit `writable` instead of guessing.
+    pub write_probe: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self { write_probe: true }
+    }
+}
+
 /// Scan the current system and produce a capabilities document.
 pub fn generate() -> Capabilities {
+    generate_with(Options::default())
+}
+
+/// Scan the current system using explicit [`Options`].
+pub fn generate_with(options: Options) -> Capabilities {
     let started = std::time::Instant::now();
 
     let software = software::detect();
@@ -42,6 +65,8 @@ pub fn generate() -> Capabilities {
     let gpu = gpu::detect();
     #[cfg(feature = "disks")]
     let disks = disks::detect();
+    #[cfg(feature = "disks")]
+    let paths = paths::detect(options, disks.as_deref());
 
     let hostname = os::hostname();
     let build = os::build_info();
@@ -74,6 +99,8 @@ pub fn generate() -> Capabilities {
         memory,
         #[cfg(feature = "disks")]
         disks,
+        #[cfg(feature = "disks")]
+        paths,
         loadavg,
         linux,
     }

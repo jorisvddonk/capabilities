@@ -60,15 +60,7 @@ fn parse_df(text: &str) -> Vec<DiskInfo> {
 
         // Filesystem 1024-blocks Used Available Capacity Mounted on
         let fields: Vec<&str> = line.split_whitespace().collect();
-        if fields.len() < 6 {
-            continue;
-        }
-
-        let (Some(total_kb), Some(used_kb), Some(free_kb)) = (
-            fields[1].parse::<u64>().ok(),
-            fields[2].parse::<u64>().ok(),
-            fields[3].parse::<u64>().ok(),
-        ) else {
+        let Some((total_kb, used_kb, free_kb)) = df_space_kib(&fields) else {
             continue;
         };
 
@@ -91,6 +83,20 @@ fn parse_df(text: &str) -> Vec<DiskInfo> {
     }
 
     disks
+}
+
+/// Total, used, and free KiB from a `df -kP` row's whitespace-split fields.
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
+pub(super) fn df_space_kib(fields: &[&str]) -> Option<(u64, u64, u64)> {
+    if fields.len() < 6 {
+        return None;
+    }
+
+    Some((
+        fields[1].parse().ok()?,
+        fields[2].parse().ok()?,
+        fields[3].parse().ok()?,
+    ))
 }
 
 /// Whether a `df` row describes writable local storage.

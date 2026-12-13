@@ -5,7 +5,8 @@ form: *what can this computer actually do right now?*
 
 - **`capabilities-generate`** inspects the machine it runs on (macOS, Linux,
   Windows) and writes a JSON document describing its CPU, GPU and VRAM, RAM,
-  disks, power state, fans, OS, architecture, and installed toolchain versions.
+  disks, writable directories, power state, fans, OS, architecture, and
+  installed toolchain versions.
 - **`capabilities-verify`** checks such a document against a JSON Schema, so a
   scheduler can decide whether a host is eligible for a job with a single
   command and a meaningful exit code.
@@ -45,6 +46,7 @@ A generated document has these top-level fields:
 | `fanspeed` | per-fan RPM |
 | `memory` | total, free, and available RAM |
 | `disks` | local filesystems with capacity, used, and free space |
+| `paths` | home/temp/working directories: writable, capacity, and free space |
 | `loadavg` | 1/5/15-minute load averages |
 | `linux` | distribution details from `/etc/os-release` (Linux only) |
 
@@ -102,7 +104,7 @@ Hardware detection is optional per group, all enabled by default:
 |---|---|---|
 | `cpu` | `cpu` field (model, cores, clocks) | none |
 | `gpu` | `gpu` field (devices, VRAM) | none |
-| `disks` | `disks` field (local filesystems) | none |
+| `disks` | `disks` and `paths` fields (filesystems and writable directories) | none |
 | `power` | `power` field (source, battery, wattage) | `smc` + `four-char-code` on macOS only |
 | `fanspeed` | `fanspeed` field (fan RPM) | `smc` + `four-char-code` on macOS only |
 
@@ -123,6 +125,7 @@ machines, desktops without a battery, unsupported platforms).
 capabilities-generate                     # pretty JSON on stdout
 capabilities-generate --compact           # single-line JSON
 capabilities-generate -o caps.json        # write to a file
+capabilities-generate --no-write-probe    # do not touch the filesystem at all
 ```
 
 Example shape (values vary by machine):
@@ -219,6 +222,26 @@ Example shape (values vary by machine):
       "unit": "MB"
     }
   ],
+  "paths": {
+    "home": {
+      "path": "/Users/example",
+      "writable": true,
+      "device": "/dev/disk1s1",
+      "space": { "total": 512000, "free": 307200, "unit": "MB" }
+    },
+    "tmp": {
+      "path": "/tmp",
+      "writable": true,
+      "device": "/dev/disk1s1",
+      "space": { "total": 512000, "free": 307200, "unit": "MB" }
+    },
+    "cwd": {
+      "path": "/Users/example/project",
+      "writable": true,
+      "device": "/dev/disk1s1",
+      "space": { "total": 512000, "free": 307200, "unit": "MB" }
+    }
+  },
   "loadavg": {
     "1min": 1.23,
     "5min": 1.45,
@@ -255,6 +278,18 @@ loopback images are skipped, as are macOS's synthetic APFS helper volumes under
 `/System/Volumes`, so the list answers "where can this machine write, and how
 much room is there?" rather than enumerating every mount.
 
+`paths` reports the directories tasks actually write to: `home`, `tmp` (the OS
+temporary directory, so `$TMPDIR` is honoured rather than assuming `/tmp`), and
+`cwd` (where the scan was started). Each entry carries `writable` and the
+`space` of the filesystem behind it, so one schema can require "temp is
+writable and has room" without correlating against `disks`.
+
+`writable` is measured, not inferred from permission bits: the tool creates a
+uniquely named file, writes one byte, and removes it. That catches read-only
+mounts, full filesystems, and quota limits, which a metadata check cannot see.
+Writing that probe is the scan's only side effect; pass `--no-write-probe` to
+suppress it, in which case `writable` is omitted rather than guessed.
+
 `_meta.generated_in_ms` is how long detection took, measured immediately before
 serialization (so it excludes writing the document) and rounded to 0.1 ms. It is
 always present in generated documents but optional when deserializing, so
@@ -289,10 +324,11 @@ or `adapter` (DC input). `fanspeed.unit` is always `rpm` for now, and
 validates the capabilities document against it:
 
 ```bash
-capabilities-verify schema.json                 # scan this system, then verify
-capabilities-verify -c caps.json schema.json    # verify an existing document
-capabilities-verify --json schema.json          # machine-readable result
-cat schema.json | capabilities-verify -         # schema from stdin
+capabilities-verify schema.json                  # scan this system, then verify
+capabilities-verify -c caps.json schema.json     # verify an existing document
+capabilities-verify --json schema.json           # machine-readable result
+capabilities-verify --no-write-probe schema.json # verify without writing files
+cat schema.json | capabilities-verify -          # schema from stdin
 ```
 
 Exit codes:
@@ -349,6 +385,34 @@ Example schemas:
 }
 ```
 
+```json
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "paths": {
+      "type": "object",
+      "properties": {
+        "tmp": {
+          "type": "object",
+          "properties": {
+            "writable": { "const": true },
+            "space": {
+              "type": "object",
+              "properties": { "free": { "type": "number", "minimum": 10240 } },
+              "required": ["free"]
+            }
+          },
+          "required": ["writable", "space"]
+        }
+      },
+      "required": ["tmp"]
+    }
+  },
+  "required": ["paths"]
+}
+```
+
 Local `$ref` files are resolved. HTTP resolution is disabled, so verification
 never touches the network. The schema is meta-validated before compilation, and
 a malformed schema is a `2`, not a `1` — a broken requirement never silently
@@ -365,6 +429,7 @@ passes.
 | `fanspeed` | SMC keys `F0Ac`, `F1Ac`, ... via `fans_len()` | `/sys/class/hwmon/fan*_input` (+ `_label`) | `Win32_Fan.DesiredSpeed` via PowerShell |
 | `memory` | `vm_stat` + `hw.memsize` | `/proc/meminfo` | `GlobalMemoryStatusEx` |
 | `disks` | `df -kP` | `df -kP` | `Win32_LogicalDisk` (fixed drives) via PowerShell |
+| `paths` | `df -kP <dir>` + write probe | `df -kP <dir>` + write probe | drive lookup in `Win32_LogicalDisk` + write probe |
 | `loadavg` | `sysctl vm.loadavg` | `/proc/loadavg` | — |
 
 Notes and limits:
@@ -374,6 +439,15 @@ Notes and limits:
   user-visible volumes. Removable and network volumes are only included when
   they are backed by a local block device, so a Windows drive letter mapped to
   a share is not counted as local space.
+- `paths` is the opposite trade-off: it reports whatever filesystem a directory
+  lands on, including network mounts, because that is the space a write would
+  actually consume. Use `paths` for "can I write here and is there room", and
+  `disks` for "what local storage exists".
+- The write probe is skipped when a directory does not exist, when the process
+  lacks permission, or when the filesystem reports no space for a one-byte
+  write. Probe files are named `.capabilities-write-probe-<pid>-<nanos>` and
+  removed immediately; a crash between create and remove is the only way one
+  survives.
 - `cpu.current_mhz` is a snapshot, not an average under load. Linux takes the
   fastest core reported by `cpufreq`; Windows trusts CIM's `CurrentClockSpeed`,
   which some firmware pins to the base clock. Apple Silicon reports no clocks.
@@ -429,6 +503,7 @@ src/
     os.rs                hostname, OS release, Linux /etc/os-release
     memory.rs            Linux /proc/meminfo, macOS vm_stat, Win32
     disks.rs             `disks` feature: df -kP, Win32_LogicalDisk
+    paths.rs             `disks` feature: home/tmp/cwd, write probe, free space
     load.rs              Linux /proc/loadavg, macOS sysctl
     cpu.rs               `cpu` feature: sysctl, /proc/cpuinfo, Win32_Processor
     gpu.rs               `gpu` feature: IOAccelerator, DRM sysfs/nvidia-smi, WMI

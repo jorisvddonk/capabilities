@@ -43,6 +43,10 @@ pub struct Capabilities {
     #[cfg(feature = "disks")]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub disks: Option<Vec<DiskInfo>>,
+    /// Home, temp, and working directories with writability and free space.
+    #[cfg(feature = "disks")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paths: Option<PathsInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub loadavg: Option<LoadAvg>,
     /// Linux distribution details. Only present on Linux.
@@ -170,6 +174,50 @@ pub struct MemoryInfo {
     pub free: u64,
     /// Megabytes.
     pub available: u64,
+    pub unit: String,
+}
+
+/// The directories tasks typically write to.
+#[cfg(feature = "disks")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PathsInfo {
+    /// The user's home directory, when the environment names one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub home: Option<PathInfo>,
+    /// The OS temporary directory (`$TMPDIR`, else `/tmp`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tmp: Option<PathInfo>,
+    /// The directory the scan was started from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<PathInfo>,
+}
+
+/// A specific directory, its writability, and the space behind it.
+#[cfg(feature = "disks")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PathInfo {
+    /// Absolute path, as the OS reports it.
+    pub path: String,
+    /// Whether this process can create and write a file here. Absent when
+    /// write probing was disabled.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub writable: Option<bool>,
+    /// Backing device or share for the filesystem holding the path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// Capacity and free space of the filesystem holding the path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub space: Option<SpaceInfo>,
+}
+
+#[cfg(feature = "disks")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpaceInfo {
+    /// Capacity in mebibytes.
+    pub total: u64,
+    /// Space available to unprivileged users, in mebibytes.
+    pub free: u64,
+    /// Always `"MB"` for now, matching `memory` and `disks`.
     pub unit: String,
 }
 
