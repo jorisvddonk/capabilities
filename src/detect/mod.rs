@@ -10,6 +10,8 @@
 
 #[cfg(feature = "cpu")]
 mod cpu;
+#[cfg(feature = "disks")]
+mod disks;
 #[cfg(feature = "fanspeed")]
 mod fanspeed;
 #[cfg(feature = "gpu")]
@@ -38,6 +40,8 @@ pub fn generate() -> Capabilities {
     let cpu = cpu::detect();
     #[cfg(feature = "gpu")]
     let gpu = gpu::detect();
+    #[cfg(feature = "disks")]
+    let disks = disks::detect();
 
     let hostname = os::hostname();
     let build = os::build_info();
@@ -68,6 +72,8 @@ pub fn generate() -> Capabilities {
         #[cfg(feature = "fanspeed")]
         fanspeed,
         memory,
+        #[cfg(feature = "disks")]
+        disks,
         loadavg,
         linux,
     }

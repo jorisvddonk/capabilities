@@ -39,6 +39,10 @@ pub struct Capabilities {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub fanspeed: Option<FanSpeedInfo>,
     pub memory: MemoryInfo,
+    /// Local filesystems with their capacity (compiled with the `disks` feature).
+    #[cfg(feature = "disks")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disks: Option<Vec<DiskInfo>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub loadavg: Option<LoadAvg>,
     /// Linux distribution details. Only present on Linux.
@@ -166,6 +170,24 @@ pub struct MemoryInfo {
     pub free: u64,
     /// Megabytes.
     pub available: u64,
+    pub unit: String,
+}
+
+#[cfg(feature = "disks")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiskInfo {
+    /// Mount point, e.g. `/` or `C:\`.
+    pub mount: String,
+    /// Backing device, e.g. `/dev/sda1` or `C:`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// Capacity in mebibytes.
+    pub total: u64,
+    /// Space in mebibytes that is not reported as free.
+    pub used: u64,
+    /// Space in mebibytes available to unprivileged users.
+    pub free: u64,
+    /// Always `"MB"` for now, matching `memory`.
     pub unit: String,
 }
 

@@ -469,27 +469,27 @@ mod tests {
 
     #[test]
     fn parses_apple_silicon_accelerator() {
-        let text = r#"+-o AGXAcceleratorG16X  <class AGXAcceleratorG16X, id 0x1, registered>
+        let text = r#"+-o AGXAcceleratorG8  <class AGXAcceleratorG8, id 0x1, registered>
     {
-      "PerformanceStatistics" = {"In use system memory (driver)"=0,"Alloc system memory"=15435055104,"In use system memory"=433127424}
-      "model" = "Apple M4 Pro"
-      "gpu-core-count" = 16
+      "PerformanceStatistics" = {"In use system memory (driver)"=0,"Alloc system memory"=8589934592,"In use system memory"=536870912}
+      "model" = "Apple M1"
+      "gpu-core-count" = 8
       "vendor-id" = <6b100000>
     }
 "#;
 
-        let devices = parse_ioreg_accelerators(text, 24 * 1024 * 1024 * 1024);
+        let devices = parse_ioreg_accelerators(text, 16 * 1024 * 1024 * 1024);
         assert_eq!(devices.len(), 1);
 
         let device = &devices[0];
-        assert_eq!(device.name, "Apple M4 Pro");
+        assert_eq!(device.name, "Apple M1");
         assert_eq!(device.vendor.as_deref(), Some("apple"));
-        assert_eq!(device.cores, Some(16));
+        assert_eq!(device.cores, Some(8));
 
         let vram = device.vram.as_ref().unwrap();
-        assert_eq!(vram.total, 24576);
-        assert_eq!(vram.used, Some(413));
-        assert_eq!(vram.free, Some(24163));
+        assert_eq!(vram.total, 16384);
+        assert_eq!(vram.used, Some(512));
+        assert_eq!(vram.free, Some(15872));
         assert!(vram.shared, "Apple Silicon shares system memory");
     }
 

@@ -165,18 +165,18 @@ an output flag as well.
 
 ```json
 "cpu": {
-  "type": "Apple M4 Pro",
-  "cores": 12,
-  "logical_cores": 12,
-  "max_mhz": 4512,
+  "type": "Apple M1",
+  "cores": 8,
+  "logical_cores": 8,
+  "max_mhz": 3200,
   "current_mhz": 2100
 },
 "gpu": {
   "devices": [{
-    "name": "Apple M4 Pro",
+    "name": "Apple M1",
     "vendor": "apple",
-    "cores": 16,
-    "vram": { "total": 24576, "used": 702, "free": 23874, "unit": "MB", "shared": true }
+    "cores": 8,
+    "vram": { "total": 16384, "used": 1024, "free": 15360, "unit": "MB", "shared": true }
   }]
 }
 ```
@@ -191,7 +191,7 @@ Open questions:
   without root or private IOReport. Is a scalar meaningful, or should the
   document carry per-cluster frequencies or omit live clocks entirely?
 - `type` is an opaque OS string with no normalization (`Intel(R) Core(TM)...`,
-  `Apple M4 Pro`). Matching on it is fragile; should there be a stable
+  `Apple M1`). Matching on it is fragile; should there be a stable
   vendor/family/model triple?
 - For unified-memory GPUs, `vram.total` is really "memory the GPU can address",
   and `used` excludes reserved-but-not-resident allocations. Is `shared: true`
@@ -206,6 +206,40 @@ Open questions:
 
 Both fields are compiled behind Cargo features (`cpu`, `gpu`), like
 `power`/`fanspeed`.
+
+### `disks` is new and mount-shaped
+
+```json
+"disks": [
+  {
+    "mount": "/",
+    "device": "/dev/disk1s1",
+    "total": 512000,
+    "used": 204800,
+    "free": 307200,
+    "unit": "MB"
+  }
+]
+```
+
+It reports mounted filesystems rather than physical devices, because that is
+what a task actually writes to. Open questions:
+
+- One physical disk can appear several times (partitions, bind mounts, the same
+  APFS container through helper volumes). Should the document group entries by
+  device, or add a `physical`/`volume` distinction?
+- `free` is "available to unprivileged users", so `total != used + free` on
+  filesystems with reserved blocks. Is that acceptable, or should the document
+  add `reserved` or define `free` as a strict remainder?
+- Should network and removable volumes be representable at all, given that a
+  scheduler may care about them? Today they are excluded, which means "not
+  present" does not distinguish "no such volume" from "not local".
+- Inodes/quota limits are not represented; a mount can have free bytes and still
+  fail a write. Should that be a separate field?
+- Capacity is reported in MiB like `memory`, but users reason about disks in
+  decimal GB. Is one unit across the document worth the mismatch?
+
+Compiled behind the `disks` feature, like the other hardware groups.
 
 ### `linux` is a special case
 

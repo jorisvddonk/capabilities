@@ -5,7 +5,7 @@ form: *what can this computer actually do right now?*
 
 - **`capabilities-generate`** inspects the machine it runs on (macOS, Linux,
   Windows) and writes a JSON document describing its CPU, GPU and VRAM, RAM,
-  power state, fans, OS, architecture, and installed toolchain versions.
+  disks, power state, fans, OS, architecture, and installed toolchain versions.
 - **`capabilities-verify`** checks such a document against a JSON Schema, so a
   scheduler can decide whether a host is eligible for a job with a single
   command and a meaningful exit code.
@@ -16,11 +16,11 @@ access, and no configuration file: run it, get JSON, act on it.
 ## Why
 
 Scheduling a task onto a machine usually means asking "does it have enough free
-VRAM, the right OS, and this toolchain installed?". The answer is normally
-spread across `sysctl`, `/proc`, `ioreg`, WMI, a dozen `--version` calls, and
-each platform's own idea of units. This project collects that into one
-deterministic document, so the same schema can gate macOS laptops, Linux build
-servers, and Windows desktops without per-platform glue.
+VRAM, sufficient disk space, the right OS, and this toolchain installed?". The
+answer is normally spread across `sysctl`, `/proc`, `ioreg`, WMI, a dozen
+`--version` calls, and each platform's own idea of units. This project collects
+that into one deterministic document, so the same schema can gate macOS laptops,
+Linux build servers, and Windows desktops without per-platform glue.
 
 ```bash
 capabilities-verify schema.json && run-the-task
@@ -44,6 +44,7 @@ A generated document has these top-level fields:
 | `power` | power source, battery charge/state, optional wattage |
 | `fanspeed` | per-fan RPM |
 | `memory` | total, free, and available RAM |
+| `disks` | local filesystems with capacity, used, and free space |
 | `loadavg` | 1/5/15-minute load averages |
 | `linux` | distribution details from `/etc/os-release` (Linux only) |
 
@@ -62,8 +63,9 @@ Contract details worth relying on:
 - **No failure cascade.** A detector that cannot run (missing `nvidia-smi`,
   no `powershell.exe`, unsupported platform) removes its own field and leaves
   the rest of the document intact.
-- **Units are in the names.** Memory and VRAM are integer mebibytes labelled
-  `MB`; clocks are MHz; fans are RPM; wattage is a float rounded to 0.1.
+- **Units are in the names.** Memory, VRAM, and disk capacity are integer
+  mebibytes labelled `MB`; clocks are MHz; fans are RPM; wattage is a float
+  rounded to 0.1.
 
 ## Install
 
@@ -100,11 +102,12 @@ Hardware detection is optional per group, all enabled by default:
 |---|---|---|
 | `cpu` | `cpu` field (model, cores, clocks) | none |
 | `gpu` | `gpu` field (devices, VRAM) | none |
+| `disks` | `disks` field (local filesystems) | none |
 | `power` | `power` field (source, battery, wattage) | `smc` + `four-char-code` on macOS only |
 | `fanspeed` | `fanspeed` field (fan RPM) | `smc` + `four-char-code` on macOS only |
 
 ```bash
-cargo build --release                              # all four (default)
+cargo build --release                              # all five (default)
 cargo build --release --no-default-features        # none
 cargo build --release --no-default-features --features cpu,gpu
 cargo build --release --no-default-features --features power,fanspeed
@@ -148,28 +151,28 @@ Example shape (values vary by machine):
   "os": {
     "os": "darwin",
     "release": {
-      "version": "24.6.0",
+      "version": "24.0.0",
       "major_version": 24,
-      "minor_version": 6,
+      "minor_version": 0,
       "patch_version": 0
     }
   },
   "arch": "aarch64",
   "cpu": {
-    "type": "Apple M4 Pro",
-    "cores": 12,
-    "logical_cores": 12
+    "type": "Apple M1",
+    "cores": 8,
+    "logical_cores": 8
   },
   "gpu": {
     "devices": [
       {
-        "name": "Apple M4 Pro",
+        "name": "Apple M1",
         "vendor": "apple",
-        "cores": 16,
+        "cores": 8,
         "vram": {
-          "total": 24576,
-          "used": 702,
-          "free": 23874,
+          "total": 16384,
+          "used": 1024,
+          "free": 15360,
           "unit": "MB",
           "shared": true
         }
@@ -198,6 +201,24 @@ Example shape (values vary by machine):
     "available": 8192,
     "unit": "MB"
   },
+  "disks": [
+    {
+      "mount": "/",
+      "device": "/dev/disk1s1",
+      "total": 512000,
+      "used": 204800,
+      "free": 307200,
+      "unit": "MB"
+    },
+    {
+      "mount": "/Volumes/Work",
+      "device": "/dev/disk2s1",
+      "total": 1024000,
+      "used": 716800,
+      "free": 307200,
+      "unit": "MB"
+    }
+  ],
   "loadavg": {
     "1min": 1.23,
     "5min": 1.45,
@@ -223,6 +244,16 @@ Example shape (values vary by machine):
 found. `packages` is the sorted list of those same names. `linux` appears only
 on Linux; `loadavg` appears where the OS exposes it (Linux and macOS) and is
 omitted on Windows.
+
+`disks` lists one entry per writable local filesystem. `mount` is where it is
+attached, `device` is the backing block device (drive letter on Windows), and
+`total`/`used`/`free` are mebibytes. `free` is the space the OS will hand to
+unprivileged processes, which is not always `total - used`: filesystems may
+reserve blocks for privileged use, and quota-limited mounts can report less.
+Pseudo filesystems (`tmpfs`, `devfs`, `overlay`), network mounts, and read-only
+loopback images are skipped, as are macOS's synthetic APFS helper volumes under
+`/System/Volumes`, so the list answers "where can this machine write, and how
+much room is there?" rather than enumerating every mount.
 
 `_meta.generated_in_ms` is how long detection took, measured immediately before
 serialization (so it excludes writing the document) and rounded to 0.1 ms. It is
@@ -333,10 +364,16 @@ passes.
 | `power.usage` | SMC `PSTR` (system), else `PDTR` (adapter) | battery `power_now` while discharging, else mains `power_now` | WMI `BatteryStatus` discharge/charge rate |
 | `fanspeed` | SMC keys `F0Ac`, `F1Ac`, ... via `fans_len()` | `/sys/class/hwmon/fan*_input` (+ `_label`) | `Win32_Fan.DesiredSpeed` via PowerShell |
 | `memory` | `vm_stat` + `hw.memsize` | `/proc/meminfo` | `GlobalMemoryStatusEx` |
+| `disks` | `df -kP` | `df -kP` | `Win32_LogicalDisk` (fixed drives) via PowerShell |
 | `loadavg` | `sysctl vm.loadavg` | `/proc/loadavg` | — |
 
 Notes and limits:
 
+- `disks` shows mounted filesystems, not physical devices. Partitions on one
+  disk appear separately, and a single APFS container is collapsed to its
+  user-visible volumes. Removable and network volumes are only included when
+  they are backed by a local block device, so a Windows drive letter mapped to
+  a share is not counted as local space.
 - `cpu.current_mhz` is a snapshot, not an average under load. Linux takes the
   fastest core reported by `cpufreq`; Windows trusts CIM's `CurrentClockSpeed`,
   which some firmware pins to the base clock. Apple Silicon reports no clocks.
@@ -373,8 +410,8 @@ existing schemas keep working. The differences are deliberate:
   numbers still match without `16384.0`-style output.
 - Windows does not lose the whole document when `loadavg` is unavailable.
 - Missing version components serialize as `null` rather than being absent.
-- `cpu`, `gpu`, `power`, `fanspeed`, and `_meta` are additions; each hardware
-  group lives behind a Cargo feature.
+- `cpu`, `gpu`, `disks`, `power`, `fanspeed`, and `_meta` are additions; each
+  hardware group lives behind a Cargo feature.
 
 Field naming and semantics that are still under discussion (core topology,
 live clocks, unified-memory VRAM) are tracked in
@@ -391,6 +428,7 @@ src/
     software.rs          tool version detection
     os.rs                hostname, OS release, Linux /etc/os-release
     memory.rs            Linux /proc/meminfo, macOS vm_stat, Win32
+    disks.rs             `disks` feature: df -kP, Win32_LogicalDisk
     load.rs              Linux /proc/loadavg, macOS sysctl
     cpu.rs               `cpu` feature: sysctl, /proc/cpuinfo, Win32_Processor
     gpu.rs               `gpu` feature: IOAccelerator, DRM sysfs/nvidia-smi, WMI

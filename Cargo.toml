@@ -7,8 +7,9 @@ description = "Generate and verify machine-readable system capability documents"
 license = "MIT-0"
 
 [features]
-default = ["cpu", "gpu", "power", "fanspeed"]
+default = ["cpu", "gpu", "disks", "power", "fanspeed"]
 cpu = []
+disks = []
 gpu = []
 power = ["dep:smc", "dep:four-char-code"]
 fanspeed = ["dep:smc", "dep:four-char-code"]
