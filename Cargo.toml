@@ -3,7 +3,7 @@ name = "capabilities"
 version = "0.2.0"
 edition = "2024"
 rust-version = "1.85"
-description = "Generate and verify system capability documents (SheetBot-compatible)"
+description = "Generate and verify machine-readable system capability documents"
 license = "MIT-0"
 
 [features]

@@ -1,17 +1,69 @@
 # capabilities
 
-Two small CLI tools for SheetBot-style system capability documents:
+Two small CLI tools that answer one question about a machine, in machine-readable
+form: *what can this computer actually do right now?*
 
-- **`capabilities-generate`** scans the current machine (macOS, Linux, Windows)
-  and writes a capabilities JSON document.
-- **`capabilities-verify`** validates a capabilities document against a supplied
-  JSON Schema (the same direction SheetBot uses for `capabilitiesSchema`).
+- **`capabilities-generate`** inspects the machine it runs on (macOS, Linux,
+  Windows) and writes a JSON document describing its CPU, GPU and VRAM, RAM,
+  power state, fans, OS, architecture, and installed toolchain versions.
+- **`capabilities-verify`** checks such a document against a JSON Schema, so a
+  scheduler can decide whether a host is eligible for a job with a single
+  command and a meaningful exit code.
 
-This is the "current SheetBot shape, done properly" starting point. The output
-format deliberately matches `sheetbot/scripts/lib/capabilities.ts` (plus the
-top-level `arch` added by the agent runners), with a few robustness fixes and
-documented deviations. Canonicalization is intentionally a separate next step;
-see [`CANONICALIZATION.md`](CANONICALIZATION.md).
+Everything is a single static binary. There is no daemon, no agent, no network
+access, and no configuration file: run it, get JSON, act on it.
+
+## Why
+
+Scheduling a task onto a machine usually means asking "does it have enough free
+VRAM, the right OS, and this toolchain installed?". The answer is normally
+spread across `sysctl`, `/proc`, `ioreg`, WMI, a dozen `--version` calls, and
+each platform's own idea of units. This project collects that into one
+deterministic document, so the same schema can gate macOS laptops, Linux build
+servers, and Windows desktops without per-platform glue.
+
+```bash
+capabilities-verify schema.json && run-the-task
+```
+
+## The document
+
+A generated document has these top-level fields:
+
+| Field | Contents |
+|---|---|
+| `_meta.generated_in_ms` | wall-clock duration of the scan |
+| `hostname` | machine hostname |
+| `software` | version details for each detected developer tool |
+| `packages` | sorted names of the detected tools |
+| `build` | target triple of the binary that performed the scan, split into `arch`/`os`/`vendor` |
+| `os` | OS name and its release version |
+| `arch` | CPU architecture (`x86_64`, `aarch64`, ...) |
+| `cpu` | model, physical/logical core counts, optional clocks |
+| `gpu` | adapter list with vendor, GPU cores, and VRAM totals/usage |
+| `power` | power source, battery charge/state, optional wattage |
+| `fanspeed` | per-fan RPM |
+| `memory` | total, free, and available RAM |
+| `loadavg` | 1/5/15-minute load averages |
+| `linux` | distribution details from `/etc/os-release` (Linux only) |
+
+Version-shaped values (`software.*`, `os.release`, `linux.release`) all carry the
+same four fields: `version` as the raw string, plus optional `major_version`,
+`minor_version`, and `patch_version` integers. A component that is missing from
+the raw string is `null` rather than a broken number.
+
+Contract details worth relying on:
+
+- **Omitted beats wrong.** A field that cannot be detected is left out entirely,
+  never emitted as `null` and never filled with a default. Fanless machines have
+  no `fanspeed`; desktops have no `power.usage`.
+- **Deterministic.** Key order comes from the document struct plus `BTreeMap`,
+  so two scans of the same machine diff cleanly.
+- **No failure cascade.** A detector that cannot run (missing `nvidia-smi`,
+  no `powershell.exe`, unsupported platform) removes its own field and leaves
+  the rest of the document intact.
+- **Units are in the names.** Memory and VRAM are integer mebibytes labelled
+  `MB`; clocks are MHz; fans are RPM; wattage is a float rounded to 0.1.
 
 ## Install
 
@@ -166,14 +218,16 @@ Example shape (values vary by machine):
 }
 ```
 
-`linux` is present only on Linux. `loadavg` is present where the OS exposes it
-(Linux/macOS) and omitted on Windows. `software`/`packages` include only tools
-that were actually detected.
+`software` covers a fixed set of developer tools — `git`, `virtualbox`, `clang`,
+`cmake`, `node`, `uv`, `deno`, `scons` — and includes only the ones that were
+found. `packages` is the sorted list of those same names. `linux` appears only
+on Linux; `loadavg` appears where the OS exposes it (Linux and macOS) and is
+omitted on Windows.
 
-`_meta` describes the scan itself. `generated_in_ms` is how long detection
-took, measured immediately before serialization (so it excludes writing the
-document) and rounded to 0.1 ms. It is always present in generated documents
-but optional when deserializing, so older documents without it still load.
+`_meta.generated_in_ms` is how long detection took, measured immediately before
+serialization (so it excludes writing the document) and rounded to 0.1 ms. It is
+always present in generated documents but optional when deserializing, so
+documents without it still load.
 
 `cpu` reports `type` (the OS's model string), physical `cores`, and
 `logical_cores` (hardware threads). `max_mhz` and `current_mhz` are optional:
@@ -190,7 +244,6 @@ when the platform can report them. `shared: true` means the adapter draws from
 system RAM (Apple Silicon, integrated GPUs), in which case `total` is the
 installed memory and `used` is resident GPU memory.
 
-`power` and `fanspeed` are described under [build features](#build-features).
 `power.source` is one of `ac`, `battery`, or `unknown`; `battery.state` is one of
 `charging`, `discharging`, `full`, `not_charging`, or `unknown`, and
 `minutes_remaining` is only reported while discharging. `power.usage` is an
@@ -199,7 +252,78 @@ measures: `system` (whole-machine draw), `battery` (power through the battery),
 or `adapter` (DC input). `fanspeed.unit` is always `rpm` for now, and
 `fans[].rpm` is a rounded integer.
 
-Detection sources:
+## Verify
+
+`capabilities-verify` interprets the file you give it as a JSON Schema and
+validates the capabilities document against it:
+
+```bash
+capabilities-verify schema.json                 # scan this system, then verify
+capabilities-verify -c caps.json schema.json    # verify an existing document
+capabilities-verify --json schema.json          # machine-readable result
+cat schema.json | capabilities-verify -         # schema from stdin
+```
+
+Exit codes:
+
+| Code | Meaning |
+|------|---------|
+| `0`  | capabilities match the schema |
+| `1`  | capabilities do not match the schema |
+| `2`  | usage, I/O, JSON, or schema-compilation error |
+
+Example schemas:
+
+```json
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "packages": {
+      "type": "array",
+      "allOf": [{ "contains": { "const": "git" } }]
+    }
+  },
+  "required": ["packages"]
+}
+```
+
+```json
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "gpu": {
+      "type": "object",
+      "properties": {
+        "devices": {
+          "type": "array",
+          "contains": {
+            "type": "object",
+            "properties": {
+              "vram": {
+                "type": "object",
+                "properties": { "free": { "type": "number", "minimum": 8192 } },
+                "required": ["free"]
+              }
+            },
+            "required": ["vram"]
+          }
+        }
+      },
+      "required": ["devices"]
+    }
+  },
+  "required": ["gpu"]
+}
+```
+
+Local `$ref` files are resolved. HTTP resolution is disabled, so verification
+never touches the network. The schema is meta-validated before compilation, and
+a malformed schema is a `2`, not a `1` — a broken requirement never silently
+passes.
+
+## Detection sources
 
 | Field | macOS | Linux | Windows |
 |---|---|---|---|
@@ -208,8 +332,10 @@ Detection sources:
 | `power.source`, `battery` | `pmset -g batt` | `/sys/class/power_supply` | `GetSystemPowerStatus` |
 | `power.usage` | SMC `PSTR` (system), else `PDTR` (adapter) | battery `power_now` while discharging, else mains `power_now` | WMI `BatteryStatus` discharge/charge rate |
 | `fanspeed` | SMC keys `F0Ac`, `F1Ac`, ... via `fans_len()` | `/sys/class/hwmon/fan*_input` (+ `_label`) | `Win32_Fan.DesiredSpeed` via PowerShell |
+| `memory` | `vm_stat` + `hw.memsize` | `/proc/meminfo` | `GlobalMemoryStatusEx` |
+| `loadavg` | `sysctl vm.loadavg` | `/proc/loadavg` | — |
 
-Notes:
+Notes and limits:
 
 - `cpu.current_mhz` is a snapshot, not an average under load. Linux takes the
   fastest core reported by `cpufreq`; Windows trusts CIM's `CurrentClockSpeed`,
@@ -236,98 +362,23 @@ Notes:
   comes from the `Win32_Fan` WMI class, which many machines do not populate. In
   either case the field (or `usage`) is simply omitted.
 
-## Verify
+## Compatibility
 
-`capabilities-verify` treats the supplied JSON as a JSON Schema and validates
-the capabilities document against it:
+The base document shape was taken from the dynamic-capabilities format that
+SheetBot tasks were already written against (`scripts/lib/capabilities.ts`), so
+existing schemas keep working. The differences are deliberate:
 
-```bash
-capabilities-verify schema.json                 # scan this system, then verify
-capabilities-verify -c caps.json schema.json    # verify an existing document
-capabilities-verify --json schema.json          # machine-readable result
-cat schema.json | capabilities-verify -         # schema from stdin
-```
-
-Exit codes:
-
-| Code | Meaning |
-|------|---------|
-| `0`  | capabilities match the schema |
-| `1`  | capabilities do not match the schema |
-| `2`  | usage, I/O, JSON, or schema-compilation error |
-
-Examples of schemas tasks use today:
-
-```json
-{
-  "$schema": "http://json-schema.org/draft-07/schema#",
-  "type": "object",
-  "properties": {
-    "packages": {
-      "type": "array",
-      "allOf": [{ "contains": { "const": "git" } }]
-    }
-  },
-  "required": ["packages"]
-}
-```
-
-```json
-{
-  "$schema": "http://json-schema.org/draft-07/schema#",
-  "type": "object",
-  "properties": {
-    "os": {
-      "anyOf": [
-        { "const": "darwin" },
-        {
-          "type": "object",
-          "properties": { "os": { "const": "darwin" } },
-          "required": ["os"]
-        }
-      ]
-    }
-  },
-  "required": ["os"]
-}
-```
-
-Local `$ref` files are resolved. HTTP resolution is disabled. The schema is
-meta-validated before compilation.
-
-## Parity with SheetBot
-
-| Area | SheetBot dynamic capabilities | This tool |
-|---|---|---|
-| `software` | `git`, `virtualbox`, `clang`, `cmake`, `node`, `uv`, `deno`, `scons` | same list |
-| `packages` | detected software keys + static packages | detected software keys (sorted) |
-| `os` | object: `{os, release}` | same |
-| top-level `arch` | added by runners, not the lib | always present |
-| `build` | `Deno.build` | actual Cargo target triple split into target/arch/os/vendor |
-| `linux` | only on Linux; from `/etc/os-release` | same |
-| `windows` | key always present but `undefined` (dropped by JSON) | omitted |
-| `memory` | bytes/1024/1024 as JSON numbers, `unit: "MB"` | integer MiB, `unit: "MB"` |
-| `loadavg` | `Deno.loadavg()` (fails on Windows) | Linux/macOS; omitted on Windows |
-| `_meta` | absent | `{generated_in_ms}` |
-| `cpu` | absent | `{type, cores, logical_cores, max_mhz?, current_mhz?}` behind the `cpu` feature |
-| `gpu` | absent | `{devices: [{name, vendor?, cores?, vram?}]}` behind the `gpu` feature |
-| `power` | absent | `{source, battery?, usage?}` behind the `power` feature |
-| `fanspeed` | absent | `{unit, fans[]}` behind the `fanspeed` feature |
-| bad version components | `null` via `NaN` | `null` via `Option` |
-| key order | insertion order | deterministic (struct + `BTreeMap`) |
-
-Known deliberate deviations:
-
-- `arch` uses Rust's target architecture (`x86_64`, `aarch64`, ...), which
-  matches Deno's values on common platforms.
-- Memory is integer MiB rather than a byte-derived float. Schemas compare
-  numbers, so this is compatible; it avoids `16384.0`-style output.
-- Windows does not fail entirely because of `loadavg`.
+- Field order is deterministic, and `packages` is sorted.
+- Memory is integer MiB rather than a byte-derived float, so schemas comparing
+  numbers still match without `16384.0`-style output.
+- Windows does not lose the whole document when `loadavg` is unavailable.
 - Missing version components serialize as `null` rather than being absent.
-- `packages` is sorted, and `software` is emitted in deterministic key order.
+- `cpu`, `gpu`, `power`, `fanspeed`, and `_meta` are additions; each hardware
+  group lives behind a Cargo feature.
 
-These deviations, plus the bigger `os`-shape/`arch`/vocabulary questions, are
-tracked in [`CANONICALIZATION.md`](CANONICALIZATION.md).
+Field naming and semantics that are still under discussion (core topology,
+live clocks, unified-memory VRAM) are tracked in
+[`CANONICALIZATION.md`](CANONICALIZATION.md).
 
 ## Layout
 
