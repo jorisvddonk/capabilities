@@ -19,6 +19,14 @@ pub struct Capabilities {
     pub os: OsInfo,
     /// Top-level architecture, as reported by SheetBot agent runners.
     pub arch: String,
+    /// CPU model, core counts, and clocks (compiled with the `cpu` feature).
+    #[cfg(feature = "cpu")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<CpuInfo>,
+    /// GPU devices and VRAM (compiled with the `gpu` feature).
+    #[cfg(feature = "gpu")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu: Option<GpuInfo>,
     /// Power source and battery details (compiled with the `power` feature).
     #[cfg(feature = "power")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -40,6 +48,62 @@ pub struct Capabilities {
 pub struct Meta {
     /// Wall-clock time the whole scan took, in milliseconds.
     pub generated_in_ms: f64,
+}
+
+#[cfg(feature = "cpu")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CpuInfo {
+    /// CPU model name, as reported by the OS.
+    #[serde(rename = "type")]
+    pub type_name: String,
+    /// Physical cores, where the OS distinguishes them from logical CPUs.
+    pub cores: u32,
+    /// Logical CPUs (hardware threads).
+    pub logical_cores: u32,
+    /// Maximum clock, when the platform exposes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_mhz: Option<u64>,
+    /// Current clock, when the platform exposes it without extra privileges.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_mhz: Option<u64>,
+}
+
+#[cfg(feature = "gpu")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GpuInfo {
+    pub devices: Vec<GpuDevice>,
+}
+
+#[cfg(feature = "gpu")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GpuDevice {
+    /// Adapter model name, or a stable placeholder like `card0`.
+    pub name: String,
+    /// `"apple"`, `"nvidia"`, `"amd"`, `"intel"`, or a raw vendor id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vendor: Option<String>,
+    /// GPU cores/shader units, when reported (currently macOS only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cores: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub vram: Option<VramInfo>,
+}
+
+#[cfg(feature = "gpu")]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VramInfo {
+    /// Total VRAM in mebibytes.
+    pub total: u64,
+    /// In-use VRAM in mebibytes, when the platform exposes it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub used: Option<u64>,
+    /// Free VRAM in mebibytes, when it can be derived.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub free: Option<u64>,
+    /// Always `"MB"` for now, matching `memory`.
+    pub unit: String,
+    /// True when the GPU draws from system RAM (Apple Silicon, integrated GPUs).
+    pub shared: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

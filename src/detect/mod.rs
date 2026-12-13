@@ -5,8 +5,12 @@
 //! parsing. Every detector degrades to an omitted value instead of failing the
 //! whole scan.
 
+#[cfg(feature = "cpu")]
+mod cpu;
 #[cfg(feature = "fanspeed")]
 mod fanspeed;
+#[cfg(feature = "gpu")]
+mod gpu;
 mod load;
 mod memory;
 mod os;
@@ -27,6 +31,10 @@ pub fn generate() -> Capabilities {
     let power = power::detect();
     #[cfg(feature = "fanspeed")]
     let fanspeed = fanspeed::detect();
+    #[cfg(feature = "cpu")]
+    let cpu = cpu::detect();
+    #[cfg(feature = "gpu")]
+    let gpu = gpu::detect();
 
     let hostname = os::hostname();
     let build = os::build_info();
@@ -48,6 +56,10 @@ pub fn generate() -> Capabilities {
         build,
         os,
         arch,
+        #[cfg(feature = "cpu")]
+        cpu,
+        #[cfg(feature = "gpu")]
+        gpu,
         #[cfg(feature = "power")]
         power,
         #[cfg(feature = "fanspeed")]

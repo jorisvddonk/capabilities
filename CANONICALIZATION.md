@@ -161,6 +161,52 @@ Both fields are compiled behind Cargo features (`power`, `fanspeed`) so a build
 can exclude them entirely; canonicalization should decide whether that maps to
 an output flag as well.
 
+### `cpu` and `gpu` are new, platform-shaped
+
+```json
+"cpu": {
+  "type": "Apple M4 Pro",
+  "cores": 12,
+  "logical_cores": 12,
+  "max_mhz": 4512,
+  "current_mhz": 2100
+},
+"gpu": {
+  "devices": [{
+    "name": "Apple M4 Pro",
+    "vendor": "apple",
+    "cores": 16,
+    "vram": { "total": 24576, "used": 702, "free": 23874, "unit": "MB", "shared": true }
+  }]
+}
+```
+
+Open questions:
+
+- `cores`/`logical_cores` are clear on x86, but Apple Silicon has performance
+  and efficiency clusters and no SMT. Should per-cluster details be exposed
+  (`clusters: [{name, cores, max_mhz}]`) rather than one flat count?
+- `current_mhz` is inherently a sample: Linux reports the fastest core,
+  Windows reports whatever firmware says, and Apple Silicon reports nothing
+  without root or private IOReport. Is a scalar meaningful, or should the
+  document carry per-cluster frequencies or omit live clocks entirely?
+- `type` is an opaque OS string with no normalization (`Intel(R) Core(TM)...`,
+  `Apple M4 Pro`). Matching on it is fragile; should there be a stable
+  vendor/family/model triple?
+- For unified-memory GPUs, `vram.total` is really "memory the GPU can address",
+  and `used` excludes reserved-but-not-resident allocations. Is `shared: true`
+  enough to make that honest, or should unified memory be a distinct field
+  (`"memory": {"kind": "unified"}`)?
+- `used` is adapter-wide, never per-process, and is often unavailable. Schemas
+  that gate on free VRAM need a clear "unknown" story (omitted field vs 0).
+- Multiple GPUs (integrated + discrete) have no stable identity here beyond
+  `name`; should devices carry PCI bus ids, or a primary flag?
+- Windows `AdapterRAM` cannot exceed 4 GiB; the registry total is reliable but
+  undocumented. Is honoring it acceptable in a "canonical" document?
+
+Both fields are compiled behind Cargo features (`cpu`, `gpu`), like
+`power`/`fanspeed`.
+
 ### `linux` is a special case
 
 `linux` details are only meaningful on one OS, and `windows` has a key that is

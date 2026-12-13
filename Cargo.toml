@@ -7,7 +7,9 @@ description = "Generate and verify system capability documents (SheetBot-compati
 license = "MIT"
 
 [features]
-default = ["power", "fanspeed"]
+default = ["cpu", "gpu", "power", "fanspeed"]
+cpu = []
+gpu = []
 power = ["dep:smc", "dep:four-char-code"]
 fanspeed = ["dep:smc", "dep:four-char-code"]
 

@@ -27,19 +27,20 @@ artifacts stay small, but release binaries are still smaller and faster.
 
 ### Build features
 
-Power and fan-speed detection are optional Cargo features, both enabled by
-default:
+Hardware detection is optional per group, all enabled by default:
 
 | Feature | Adds | Extra dependencies |
 |---|---|---|
+| `cpu` | `cpu` field (model, cores, clocks) | none |
+| `gpu` | `gpu` field (devices, VRAM) | none |
 | `power` | `power` field (source, battery, wattage) | `smc` + `four-char-code` on macOS only |
 | `fanspeed` | `fanspeed` field (fan RPM) | `smc` + `four-char-code` on macOS only |
 
 ```bash
-cargo build --release                              # both (default)
-cargo build --release --no-default-features        # neither
-cargo build --release --no-default-features --features power
-cargo build --release --no-default-features --features fanspeed
+cargo build --release                              # all four (default)
+cargo build --release --no-default-features        # none
+cargo build --release --no-default-features --features cpu,gpu
+cargo build --release --no-default-features --features power,fanspeed
 ```
 
 A disabled feature omits its field from the output entirely; it is not emitted
@@ -87,6 +88,27 @@ Example shape (values vary by machine):
     }
   },
   "arch": "aarch64",
+  "cpu": {
+    "type": "Apple M4 Pro",
+    "cores": 12,
+    "logical_cores": 12
+  },
+  "gpu": {
+    "devices": [
+      {
+        "name": "Apple M4 Pro",
+        "vendor": "apple",
+        "cores": 16,
+        "vram": {
+          "total": 24576,
+          "used": 702,
+          "free": 23874,
+          "unit": "MB",
+          "shared": true
+        }
+      }
+    ]
+  },
   "power": {
     "source": "battery",
     "battery": {
@@ -138,6 +160,21 @@ took, measured immediately before serialization (so it excludes writing the
 document) and rounded to 0.1 ms. It is always present in generated documents
 but optional when deserializing, so older documents without it still load.
 
+`cpu` reports `type` (the OS's model string), physical `cores`, and
+`logical_cores` (hardware threads). `max_mhz` and `current_mhz` are optional:
+`max_mhz` is the highest clock the platform advertises, and `current_mhz` is a
+live reading (on Linux, the fastest core sampled from `cpufreq`; on Windows, the
+CIM `CurrentClockSpeed`). Apple Silicon exposes neither without root or private
+APIs, so both are omitted there; Intel Macs report `max_mhz` from
+`hw.cpufrequency_max`.
+
+`gpu.devices` is a list because machines can have several adapters. `cores` and
+`vendor` are best-effort. `vram` is in mebibytes, labelled `MB` for consistency
+with `memory`: `total` is always present, while `used`/`free` are only present
+when the platform can report them. `shared: true` means the adapter draws from
+system RAM (Apple Silicon, integrated GPUs), in which case `total` is the
+installed memory and `used` is resident GPU memory.
+
 `power` and `fanspeed` are described under [build features](#build-features).
 `power.source` is one of `ac`, `battery`, or `unknown`; `battery.state` is one of
 `charging`, `discharging`, `full`, `not_charging`, or `unknown`, and
@@ -151,12 +188,26 @@ Detection sources:
 
 | Field | macOS | Linux | Windows |
 |---|---|---|---|
+| `cpu` | `sysctl machdep.cpu.brand_string` + `hw.*` | `/proc/cpuinfo`, `cpufreq` | `Win32_Processor` |
+| `gpu` | `ioreg -rc IOAccelerator` + `hw.memsize` | `/sys/class/drm/card*/device`, `nvidia-smi` | `nvidia-smi`, else `Win32_VideoController` + registry |
 | `power.source`, `battery` | `pmset -g batt` | `/sys/class/power_supply` | `GetSystemPowerStatus` |
 | `power.usage` | SMC `PSTR` (system), else `PDTR` (adapter) | battery `power_now` while discharging, else mains `power_now` | WMI `BatteryStatus` discharge/charge rate |
 | `fanspeed` | SMC keys `F0Ac`, `F1Ac`, ... via `fans_len()` | `/sys/class/hwmon/fan*_input` (+ `_label`) | `Win32_Fan.DesiredSpeed` via PowerShell |
 
 Notes:
 
+- `cpu.current_mhz` is a snapshot, not an average under load. Linux takes the
+  fastest core reported by `cpufreq`; Windows trusts CIM's `CurrentClockSpeed`,
+  which some firmware pins to the base clock. Apple Silicon reports no clocks.
+- `gpu` reports adapter-wide memory, not per-process usage. On Linux, NVIDIA
+  cards come from `nvidia-smi` (which also provides `used`/`free`); AMD and
+  Intel cards come from DRM sysfs, and only drivers exposing `mem_info_*`
+  provide VRAM numbers. Names fall back to `cardN` when sysfs has none.
+- On Windows, `Win32_VideoController.AdapterRAM` is a 32-bit field that cannot
+  describe more than 4 GiB, so the total comes from the display driver
+  registry's `HardwareInformation.qwMemorySize` first. `used`/`free` are only
+  available when `nvidia-smi` is on `PATH`, since there is no non-COM OS API for
+  live VRAM usage.
 - `usage` is best-effort and may be missing: the SMC keys are not present on
   every Mac, Linux exposes `power_now` only on some drivers, and Windows has no
   OS API for instantaneous system wattage at all (only battery rate, via WMI).
@@ -243,6 +294,8 @@ meta-validated before compilation.
 | `memory` | bytes/1024/1024 as JSON numbers, `unit: "MB"` | integer MiB, `unit: "MB"` |
 | `loadavg` | `Deno.loadavg()` (fails on Windows) | Linux/macOS; omitted on Windows |
 | `_meta` | absent | `{generated_in_ms}` |
+| `cpu` | absent | `{type, cores, logical_cores, max_mhz?, current_mhz?}` behind the `cpu` feature |
+| `gpu` | absent | `{devices: [{name, vendor?, cores?, vram?}]}` behind the `gpu` feature |
 | `power` | absent | `{source, battery?, usage?}` behind the `power` feature |
 | `fanspeed` | absent | `{unit, fans[]}` behind the `fanspeed` feature |
 | bad version components | `null` via `NaN` | `null` via `Option` |
@@ -273,6 +326,8 @@ src/
     os.rs                hostname, OS release, Linux /etc/os-release
     memory.rs            Linux /proc/meminfo, macOS vm_stat, Win32
     load.rs              Linux /proc/loadavg, macOS sysctl
+    cpu.rs               `cpu` feature: sysctl, /proc/cpuinfo, Win32_Processor
+    gpu.rs               `gpu` feature: IOAccelerator, DRM sysfs/nvidia-smi, WMI
     power.rs             `power` feature: pmset + SMC, sysfs, Win32 + WMI
     fanspeed.rs          `fanspeed` feature: hwmon, SMC, WMI
   verify.rs              JSON Schema validation
